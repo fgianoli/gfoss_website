@@ -314,6 +314,12 @@ class RNDT_Metadata_Repository {
             'parent_identifier'           => $model->parent_identifier,
             'title'                       => $model->title,
             'abstract'                    => $model->abstract,
+            'alternate_title'             => $model->alternate_title ?: null,
+            'purpose'                     => $model->purpose ?: null,
+            'status'                      => $model->status ?: null,
+            'edition'                     => $model->edition ?: null,
+            'series_name'                 => $model->series_name ?: null,
+            'series_issue'                => $model->series_issue ?: null,
             'resource_language'           => $model->resource_language,
             'character_set'               => $model->character_set,
             'hierarchy_level_name'        => $model->hierarchy_level_name,
@@ -473,25 +479,11 @@ class RNDT_Metadata_Repository {
         }
 
         foreach ( $parties as $i => $party ) {
-            $this->db->insert( 'rndt_responsible_parties', array(
-                'metadata_id'        => $metadata_id,
-                'context'            => $party['context'] ?? 'resource_poc',
-                'individual_name'    => $party['individual_name'] ?? null,
-                'organisation_name'  => $party['organisation_name'] ?? '',
-                'position_name'      => $party['position_name'] ?? null,
-                'role'               => $party['role'] ?? 'pointOfContact',
-                'phone_voice'        => $party['phone_voice'] ?? null,
-                'phone_fax'          => $party['phone_fax'] ?? null,
-                'delivery_point'     => $party['delivery_point'] ?? null,
-                'city'               => $party['city'] ?? null,
-                'admin_area'         => $party['admin_area'] ?? null,
-                'postal_code'        => $party['postal_code'] ?? null,
-                'country'            => $party['country'] ?? null,
-                'email'              => $party['email'] ?? null,
-                'online_resource_url' => $party['online_resource_url'] ?? null,
-                'ipa_code'           => $party['ipa_code'] ?? null,
-                'sort_order'         => $i,
-            ) );
+            // Nomi del form o colonne DB: la mappa li accetta entrambi.
+            $row = RNDT_Field_Map::party_to_db( $party );
+            $row['metadata_id'] = $metadata_id;
+            $row['sort_order']  = $i;
+            $this->db->insert( 'rndt_responsible_parties', $row );
         }
     }
 
@@ -538,16 +530,11 @@ class RNDT_Metadata_Repository {
         }
 
         foreach ( $resources as $i => $res ) {
-            $this->db->insert( 'rndt_online_resources', array(
-                'metadata_id'         => $metadata_id,
-                'linkage_url'         => $res['linkage_url'] ?? '',
-                'protocol'            => $res['protocol'] ?? null,
-                'name'                => $res['name'] ?? null,
-                'description'         => $res['description'] ?? null,
-                'function'            => $res['function'] ?? null,
-                'application_profile' => $res['application_profile'] ?? null,
-                'sort_order'          => $i,
-            ) );
+            // Nomi del form o colonne DB: la mappa li accetta entrambi.
+            $row = RNDT_Field_Map::online_resource_to_db( $res );
+            $row['metadata_id'] = $metadata_id;
+            $row['sort_order']  = $i;
+            $this->db->insert( 'rndt_online_resources', $row );
         }
     }
 
@@ -578,13 +565,11 @@ class RNDT_Metadata_Repository {
         }
 
         foreach ( $formats as $i => $fmt ) {
-            $this->db->insert( 'rndt_distribution_formats', array(
-                'metadata_id'    => $metadata_id,
-                'format_name'    => $fmt['format_name'] ?? '',
-                'format_version' => $fmt['format_version'] ?? null,
-                'format_spec'    => $fmt['format_spec'] ?? null,
-                'sort_order'     => $i,
-            ) );
+            // Nomi del form o colonne DB: la mappa li accetta entrambi.
+            $row = RNDT_Field_Map::format_to_db( $fmt );
+            $row['metadata_id'] = $metadata_id;
+            $row['sort_order']  = $i;
+            $this->db->insert( 'rndt_distribution_formats', $row );
         }
     }
 
@@ -615,15 +600,11 @@ class RNDT_Metadata_Repository {
         }
 
         foreach ( $conformity as $i => $conf ) {
-            $this->db->insert( 'rndt_conformity', array(
-                'metadata_id'           => $metadata_id,
-                'specification_title'   => $conf['specification_title'] ?? '',
-                'specification_date'    => $conf['specification_date'] ?? null,
-                'specification_date_type' => $conf['specification_date_type'] ?? 'publication',
-                'degree'                => $conf['degree'] ?? null,
-                'explanation'           => $conf['explanation'] ?? null,
-                'sort_order'            => $i,
-            ) );
+            // Nomi del form o colonne DB: la mappa li accetta entrambi.
+            $row = RNDT_Field_Map::conformity_to_db( $conf );
+            $row['metadata_id'] = $metadata_id;
+            $row['sort_order']  = $i;
+            $this->db->insert( 'rndt_conformity', $row );
         }
     }
 
@@ -654,14 +635,11 @@ class RNDT_Metadata_Repository {
         }
 
         foreach ( $operations as $i => $op ) {
-            $this->db->insert( 'rndt_service_operations', array(
-                'metadata_id'           => $metadata_id,
-                'operation_name'        => $op['operation_name'] ?? '',
-                'dcp'                   => $op['dcp'] ?? 'WebServices',
-                'connect_point_url'     => $op['connect_point_url'] ?? null,
-                'operation_description' => $op['operation_description'] ?? null,
-                'sort_order'            => $i,
-            ) );
+            // Nomi del form o colonne DB: la mappa li accetta entrambi.
+            $row = RNDT_Field_Map::operation_to_db( $op );
+            $row['metadata_id'] = $metadata_id;
+            $row['sort_order']  = $i;
+            $this->db->insert( 'rndt_service_operations', $row );
         }
     }
 
@@ -692,14 +670,11 @@ class RNDT_Metadata_Repository {
         }
 
         foreach ( $resources as $i => $res ) {
-            $this->db->insert( 'rndt_coupled_resources', array(
-                'metadata_id'        => $metadata_id,
-                'identifier'         => $res['identifier'] ?? '',
-                'resource_title'     => $res['resource_title'] ?? null,
-                'resource_url'       => $res['resource_url'] ?? null,
-                'linked_metadata_id' => $res['linked_metadata_id'] ?? null,
-                'sort_order'         => $i,
-            ) );
+            // Nomi del form o colonne DB: la mappa li accetta entrambi.
+            $row = RNDT_Field_Map::coupled_to_db( $res );
+            $row['metadata_id'] = $metadata_id;
+            $row['sort_order']  = $i;
+            $this->db->insert( 'rndt_coupled_resources', $row );
         }
     }
 

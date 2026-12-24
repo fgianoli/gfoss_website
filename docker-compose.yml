@@ -93,7 +93,7 @@ services:
     profiles: [dev]
 
   wpcli:
-    image: wordpress:cli-php8.3
+    image: wordpress:cli-php8.4
     container_name: gfoss-wpcli
     user: "33:33"
     depends_on: [wordpress]

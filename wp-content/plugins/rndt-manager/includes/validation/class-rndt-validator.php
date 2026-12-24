@@ -80,7 +80,22 @@ class RNDT_Validator {
         // 6. Validazione specifica per tipo risorsa
         $this->validate_resource_type_specific( $data, $resource_type, $metadata );
 
-        // 7. Validazione XSD (opzionale)
+        // 7. Il file XML prodotto contiene davvero gli elementi obbligatori?
+        // Le regole sopra controllano i dati salvati; questo controlla quello
+        // che l'utente scarica e che il catalogo CSW riceve.
+        if ( empty( $this->errors ) ) {
+            require_once RNDT_MANAGER_PATH . 'includes/xml/class-rndt-xml-generator.php';
+            $xml = ( new RNDT_XML_Generator() )->generate( $metadata );
+            foreach ( self::missing_xml_elements( $xml, $resource_type ) as $label ) {
+                $this->add_error( 'xml', sprintf(
+                    /* translators: %s: Nome elemento */
+                    __( 'Nel file XML generato manca l\'elemento obbligatorio "%s". Segnalare il problema all\'amministratore.', 'rndt-manager' ),
+                    $label
+                ) );
+            }
+        }
+
+        // 8. Validazione XSD (opzionale)
         if ( $include_xsd && empty( $this->errors ) ) {
             $this->validate_xsd( $metadata );
         }
@@ -90,6 +105,70 @@ class RNDT_Validator {
             'errors'   => $this->errors,
             'warnings' => $this->warnings,
         );
+    }
+
+    /**
+     * Elementi obbligatori RNDT assenti da un XML generato
+     *
+     * Rete di sicurezza contro gli errori di traduzione tra dati salvati e
+     * XML: ogni voce corrisponde a un controllo che le regole di validazione
+     * fanno già sui dati, quindi qui un'assenza indica un difetto del
+     * generatore e non un campo lasciato vuoto dall'utente.
+     *
+     * @param string $xml           XML ISO 19139
+     * @param string $resource_type dataset, series, service o application
+     * @return string[] Etichette degli elementi mancanti
+     */
+    public static function missing_xml_elements( $xml, $resource_type = 'dataset' ) {
+        $doc = new DOMDocument();
+        if ( ! @$doc->loadXML( $xml ) ) {
+            return array( __( 'documento XML valido', 'rndt-manager' ) );
+        }
+        $xpath = new DOMXPath( $doc );
+        $xpath->registerNamespace( 'gmd', 'http://www.isotc211.org/2005/gmd' );
+        $xpath->registerNamespace( 'gco', 'http://www.isotc211.org/2005/gco' );
+        $xpath->registerNamespace( 'srv', 'http://www.isotc211.org/2005/srv' );
+
+        $is_service = 'service' === $resource_type;
+        $ident      = '/gmd:MD_Metadata/gmd:identificationInfo/' . ( $is_service ? 'srv:SV_ServiceIdentification' : 'gmd:MD_DataIdentification' );
+
+        // XPath => etichetta, per tutti i tipi di risorsa.
+        $required = array(
+            '/gmd:MD_Metadata/gmd:fileIdentifier/gco:CharacterString'                => __( 'Identificativo del metadato', 'rndt-manager' ),
+            '/gmd:MD_Metadata/gmd:contact/gmd:CI_ResponsibleParty'                   => __( 'Contatto del metadato', 'rndt-manager' ),
+            '/gmd:MD_Metadata/gmd:dateStamp/*'                                        => __( 'Data del metadato', 'rndt-manager' ),
+            "$ident/gmd:citation/gmd:CI_Citation/gmd:title/gco:CharacterString"      => __( 'Titolo', 'rndt-manager' ),
+            "$ident/gmd:citation/gmd:CI_Citation/gmd:date/gmd:CI_Date"               => __( 'Data della risorsa', 'rndt-manager' ),
+            "$ident/gmd:abstract/gco:CharacterString"                                 => __( 'Descrizione (abstract)', 'rndt-manager' ),
+            "$ident/gmd:pointOfContact/gmd:CI_ResponsibleParty"                      => __( 'Punto di contatto della risorsa', 'rndt-manager' ),
+            "$ident/gmd:descriptiveKeywords/gmd:MD_Keywords/gmd:keyword"             => __( 'Parole chiave', 'rndt-manager' ),
+        );
+
+        if ( in_array( $resource_type, array( 'dataset', 'series' ), true ) ) {
+            $required[ "$ident/gmd:topicCategory/gmd:MD_TopicCategoryCode" ] = __( 'Categoria tematica', 'rndt-manager' );
+            $required['/gmd:MD_Metadata/gmd:dataQualityInfo/gmd:DQ_DataQuality/gmd:lineage/gmd:LI_Lineage/gmd:statement/gco:CharacterString'] = __( 'Genealogia (lineage)', 'rndt-manager' );
+            $required["$ident/gmd:descriptiveKeywords/gmd:MD_Keywords[contains(gmd:thesaurusName/gmd:CI_Citation/gmd:title/gco:CharacterString, 'INSPIRE')]/gmd:keyword"] = __( 'Parola chiave INSPIRE con thesaurus GEMET', 'rndt-manager' );
+        }
+        if ( $is_service ) {
+            $required[ "$ident/srv:serviceType/gco:LocalName" ] = __( 'Tipo di servizio', 'rndt-manager' );
+            $required[ "$ident/srv:containsOperations/srv:SV_OperationMetadata" ] = __( 'Operazioni del servizio', 'rndt-manager' );
+        }
+
+        $missing = array();
+        foreach ( $required as $expr => $label ) {
+            $nodes = $xpath->query( $expr );
+            $found = false;
+            foreach ( $nodes ?: array() as $node ) {
+                if ( '' !== trim( $node->textContent ) || $node->hasChildNodes() ) {
+                    $found = true;
+                    break;
+                }
+            }
+            if ( ! $found ) {
+                $missing[] = $label;
+            }
+        }
+        return $missing;
     }
 
     /**

@@ -211,6 +211,8 @@ class RNDT_REST_Metadata extends RNDT_REST_Controller {
         $item['online_resources'] = $this->get_online_resources( $id );
         $item['distribution_formats'] = $this->get_distribution_formats( $id );
         $item['conformity'] = $this->get_conformity( $id );
+        $item['service_operations'] = $this->get_service_operations( $id );
+        $item['coupled_resources'] = $this->get_coupled_resources( $id );
 
         return $this->success_response( $item );
     }
@@ -460,7 +462,9 @@ class RNDT_REST_Metadata extends RNDT_REST_Controller {
      */
     protected function prepare_item_for_database( $request ) {
         $fields = array(
-            'resource_type', 'title', 'abstract', 'resource_identifier',
+            'resource_type', 'title', 'abstract',
+            'alternate_title', 'purpose', 'status', 'edition', 'series_name', 'series_issue',
+            'resource_identifier',
             'resource_identifier_codespace', 'parent_identifier', 'resource_language',
             'character_set', 'hierarchy_level_name', 'spatial_representation_type',
             'date_creation', 'date_publication', 'date_revision',
@@ -513,91 +517,87 @@ class RNDT_REST_Metadata extends RNDT_REST_Controller {
     }
 
     /**
-     * Ottieni responsible parties per un metadato
-     * Mappa colonne DB → nomi frontend
+     * Contatti di un metadato, con i nomi di campo del form
+     *
+     * @param int $metadata_id ID metadato
+     * @return array
      */
     private function get_responsible_parties( $metadata_id ) {
         $rows = $this->db->get_results(
             'SELECT * FROM rndt_responsible_parties WHERE metadata_id = :id ORDER BY sort_order',
             array( ':id' => $metadata_id )
         );
-        return array_map( function( $row ) {
-            return array(
-                'role_type'         => $row['context'] ?? 'resource_poc',
-                'organisation_name' => $row['organisation_name'] ?? '',
-                'individual_name'   => $row['individual_name'] ?? '',
-                'position_name'     => $row['position_name'] ?? '',
-                'role_code'         => $row['role'] ?? 'pointOfContact',
-                'phone'             => $row['phone_voice'] ?? '',
-                'fax'               => $row['phone_fax'] ?? '',
-                'email'             => $row['email'] ?? '',
-                'delivery_point'    => $row['delivery_point'] ?? '',
-                'city'              => $row['city'] ?? '',
-                'admin_area'        => $row['admin_area'] ?? '',
-                'postal_code'       => $row['postal_code'] ?? '',
-                'country'           => $row['country'] ?? 'Italia',
-                'url'               => $row['online_resource_url'] ?? '',
-            );
-        }, $rows );
+        return array_map( array( 'RNDT_Field_Map', 'party_from_db' ), $rows ?: array() );
     }
 
     /**
-     * Ottieni online resources per un metadato
-     * Mappa linkage_url → url per il frontend
+     * Risorse online di un metadato, con i nomi di campo del form
+     *
+     * @param int $metadata_id ID metadato
+     * @return array
      */
     private function get_online_resources( $metadata_id ) {
         $rows = $this->db->get_results(
             'SELECT * FROM rndt_online_resources WHERE metadata_id = :id ORDER BY sort_order',
             array( ':id' => $metadata_id )
         );
-        return array_map( function( $row ) {
-            return array(
-                'url'                => $row['linkage_url'] ?? '',
-                'protocol'           => $row['protocol'] ?? '',
-                'name'               => $row['name'] ?? '',
-                'description'        => $row['description'] ?? '',
-                'function'           => $row['function'] ?? '',
-                'application_profile' => $row['application_profile'] ?? '',
-            );
-        }, $rows );
+        return array_map( array( 'RNDT_Field_Map', 'online_resource_from_db' ), $rows ?: array() );
     }
 
     /**
-     * Ottieni distribution formats per un metadato
-     * Mappa format_name → name, format_version → version, format_spec → specification
+     * Formati di distribuzione di un metadato, con i nomi di campo del form
+     *
+     * @param int $metadata_id ID metadato
+     * @return array
      */
     private function get_distribution_formats( $metadata_id ) {
         $rows = $this->db->get_results(
             'SELECT * FROM rndt_distribution_formats WHERE metadata_id = :id ORDER BY sort_order',
             array( ':id' => $metadata_id )
         );
-        return array_map( function( $row ) {
-            return array(
-                'name'          => $row['format_name'] ?? '',
-                'version'       => $row['format_version'] ?? '',
-                'specification' => $row['format_spec'] ?? '',
-            );
-        }, $rows );
+        return array_map( array( 'RNDT_Field_Map', 'format_from_db' ), $rows ?: array() );
     }
 
     /**
-     * Ottieni conformity per un metadato
-     * Mappa colonna DB degree → frontend pass (boolean)
+     * Dichiarazioni di conformità di un metadato, con i nomi di campo del form
+     *
+     * @param int $metadata_id ID metadato
+     * @return array
      */
     private function get_conformity( $metadata_id ) {
         $rows = $this->db->get_results(
             'SELECT * FROM rndt_conformity WHERE metadata_id = :id ORDER BY sort_order',
             array( ':id' => $metadata_id )
         );
-        return array_map( function( $row ) {
-            return array(
-                'specification_title'     => $row['specification_title'] ?? '',
-                'specification_date'      => $row['specification_date'] ?? '',
-                'specification_date_type' => $row['specification_date_type'] ?? 'publication',
-                'explanation'             => $row['explanation'] ?? '',
-                'pass'                    => ! empty( $row['degree'] ),
-            );
-        }, $rows );
+        return array_map( array( 'RNDT_Field_Map', 'conformity_from_db' ), $rows ?: array() );
+    }
+
+    /**
+     * Operazioni del servizio di un metadato, con i nomi di campo del form
+     *
+     * @param int $metadata_id ID metadato
+     * @return array
+     */
+    private function get_service_operations( $metadata_id ) {
+        $rows = $this->db->get_results(
+            'SELECT * FROM rndt_service_operations WHERE metadata_id = :id ORDER BY sort_order',
+            array( ':id' => $metadata_id )
+        );
+        return array_map( array( 'RNDT_Field_Map', 'operation_from_db' ), $rows ?: array() );
+    }
+
+    /**
+     * Risorse accoppiate del servizio di un metadato, con i nomi di campo del form
+     *
+     * @param int $metadata_id ID metadato
+     * @return array
+     */
+    private function get_coupled_resources( $metadata_id ) {
+        $rows = $this->db->get_results(
+            'SELECT * FROM rndt_coupled_resources WHERE metadata_id = :id ORDER BY sort_order',
+            array( ':id' => $metadata_id )
+        );
+        return array_map( array( 'RNDT_Field_Map', 'coupled_from_db' ), $rows ?: array() );
     }
 
     /**
@@ -683,80 +683,29 @@ class RNDT_REST_Metadata extends RNDT_REST_Controller {
             }
         }
 
-        // Responsible parties (frontend: role_type/role_code/phone/fax/url → DB: context/role/phone_voice/phone_fax/online_resource_url)
-        $parties = $this->get_param( $request, 'responsible_parties' );
-        if ( is_array( $parties ) ) {
-            $this->db->delete( 'rndt_responsible_parties', array( 'metadata_id' => $metadata_id ) );
-            foreach ( $parties as $i => $party ) {
-                $this->db->insert( 'rndt_responsible_parties', array(
-                    'metadata_id'         => $metadata_id,
-                    'context'             => $party['context'] ?? $party['role_type'] ?? 'resource_poc',
-                    'individual_name'     => $party['individual_name'] ?? null,
-                    'organisation_name'   => $party['organisation_name'] ?? '',
-                    'position_name'       => $party['position_name'] ?? null,
-                    'role'                => $party['role'] ?? $party['role_code'] ?? 'pointOfContact',
-                    'phone_voice'         => $party['phone_voice'] ?? $party['phone'] ?? null,
-                    'phone_fax'           => $party['phone_fax'] ?? $party['fax'] ?? null,
-                    'delivery_point'      => $party['delivery_point'] ?? null,
-                    'city'                => $party['city'] ?? null,
-                    'admin_area'          => $party['admin_area'] ?? null,
-                    'postal_code'         => $party['postal_code'] ?? null,
-                    'country'             => $party['country'] ?? null,
-                    'email'               => $party['email'] ?? null,
-                    'online_resource_url' => $party['online_resource_url'] ?? $party['url'] ?? null,
-                    'ipa_code'            => $party['ipa_code'] ?? null,
-                    'sort_order'          => $i,
-                ) );
+        // Relazioni ripetibili: la traduzione nomi form -> colonne DB è in
+        // RNDT_Field_Map. Una lista assente nella richiesta non viene toccata,
+        // una lista vuota cancella le righe esistenti.
+        $relations = array(
+            'responsible_parties' => array( 'rndt_responsible_parties', 'party_to_db' ), // Contatti
+            'online_resources' => array( 'rndt_online_resources', 'online_resource_to_db' ), // Risorse online
+            'distribution_formats' => array( 'rndt_distribution_formats', 'format_to_db' ), // Formati di distribuzione
+            'conformity' => array( 'rndt_conformity', 'conformity_to_db' ), // Conformità
+            'service_operations' => array( 'rndt_service_operations', 'operation_to_db' ), // Operazioni del servizio
+            'coupled_resources' => array( 'rndt_coupled_resources', 'coupled_to_db' ), // Risorse accoppiate del servizio
+        );
+        foreach ( $relations as $param => $target ) {
+            list( $table, $map ) = $target;
+            $items = $this->get_param( $request, $param );
+            if ( ! is_array( $items ) ) {
+                continue;
             }
-        }
-
-        // Online resources - frontend: url → DB: linkage_url
-        $resources = $this->get_param( $request, 'online_resources' );
-        if ( is_array( $resources ) ) {
-            $this->db->delete( 'rndt_online_resources', array( 'metadata_id' => $metadata_id ) );
-            foreach ( $resources as $i => $res ) {
-                $this->db->insert( 'rndt_online_resources', array(
-                    'metadata_id'         => $metadata_id,
-                    'linkage_url'         => $res['url'] ?? $res['linkage_url'] ?? '',
-                    'protocol'            => $res['protocol'] ?? null,
-                    'name'                => $res['name'] ?? null,
-                    'description'         => $res['description'] ?? null,
-                    'function'            => $res['function'] ?? null,
-                    'application_profile' => $res['application_profile'] ?? null,
-                    'sort_order'          => $i,
-                ) );
-            }
-        }
-
-        // Distribution formats - frontend: name/version/specification → DB: format_name/format_version/format_spec
-        $formats = $this->get_param( $request, 'distribution_formats' );
-        if ( is_array( $formats ) ) {
-            $this->db->delete( 'rndt_distribution_formats', array( 'metadata_id' => $metadata_id ) );
-            foreach ( $formats as $i => $fmt ) {
-                $this->db->insert( 'rndt_distribution_formats', array(
-                    'metadata_id'    => $metadata_id,
-                    'format_name'    => $fmt['name'] ?? $fmt['format_name'] ?? '',
-                    'format_version' => $fmt['version'] ?? $fmt['format_version'] ?? null,
-                    'format_spec'    => $fmt['specification'] ?? $fmt['format_spec'] ?? null,
-                    'sort_order'     => $i,
-                ) );
-            }
-        }
-
-        // Conformity
-        $conformity = $this->get_param( $request, 'conformity' );
-        if ( is_array( $conformity ) ) {
-            $this->db->delete( 'rndt_conformity', array( 'metadata_id' => $metadata_id ) );
-            foreach ( $conformity as $i => $conf ) {
-                $this->db->insert( 'rndt_conformity', array(
-                    'metadata_id'             => $metadata_id,
-                    'specification_title'     => $conf['specification_title'] ?? '',
-                    'specification_date'      => $conf['specification_date'] ?? null,
-                    'specification_date_type' => $conf['specification_date_type'] ?? 'publication',
-                    'degree'                  => $conf['degree'] ?? ( isset( $conf['pass'] ) ? ( $conf['pass'] ? 'true' : 'false' ) : null ),
-                    'explanation'             => $conf['explanation'] ?? null,
-                    'sort_order'              => $i,
-                ) );
+            $this->db->delete( $table, array( 'metadata_id' => $metadata_id ) );
+            foreach ( array_values( $items ) as $i => $item ) {
+                $row = call_user_func( array( 'RNDT_Field_Map', $map ), (array) $item );
+                $row['metadata_id'] = $metadata_id;
+                $row['sort_order']  = $i;
+                $this->db->insert( $table, $row );
             }
         }
     }
@@ -902,22 +851,6 @@ class RNDT_REST_Metadata extends RNDT_REST_Controller {
      * @return string|null Codice categoria o null
      */
     private function find_topic_category_code( $label ) {
-        static $categories = null;
-        if ( null === $categories ) {
-            $file = RNDT_MANAGER_PATH . 'includes/codelists/class-rndt-topic-categories.php';
-            if ( file_exists( $file ) ) {
-                require_once $file;
-                $categories = RNDT_Topic_Categories::get_all();
-            } else {
-                $categories = array();
-            }
-        }
-        foreach ( $categories as $code => $data ) {
-            if ( ( isset( $data['it'] ) && $data['it'] === $label ) ||
-                 ( isset( $data['en'] ) && $data['en'] === $label ) ) {
-                return $code;
-            }
-        }
-        return null;
+        return RNDT_Field_Map::find_topic_category_code( $label );
     }
 }

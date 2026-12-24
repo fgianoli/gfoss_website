@@ -3,7 +3,7 @@
  * Plugin Name: RNDT Manager
  * Plugin URI: https://github.com/your-repo/rndt-manager
  * Description: Editor e validatore di metadati secondo il profilo italiano RNDT 2020 (INSPIRE TG v2.0.1, ISO 19115/19139). Supporta dataset, serie, servizi OGC e applicazioni con esportazione XML e pubblicazione su pyCSW/GeoServer.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: Your Name
  * Author URI: https://your-website.com
  * License: GPL-2.0+
@@ -24,7 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Costanti del plugin
  */
-define( 'RNDT_MANAGER_VERSION', '1.0.0' );
+define( 'RNDT_MANAGER_VERSION', '1.1.0' );
 define( 'RNDT_MANAGER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RNDT_MANAGER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'RNDT_MANAGER_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );

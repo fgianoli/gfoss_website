@@ -259,7 +259,7 @@ Il plugin crea automaticamente le seguenti tabelle:
 
 | Tabella | Contenuto |
 |---------|-----------|
-| `rndt_metadata_fields` | Campi scalari del metadato |
+| `rndt_metadata` | Campi scalari del metadato |
 | `rndt_keywords` | Parole chiave con thesaurus |
 | `rndt_responsible_parties` | Contatti e responsabili |
 | `rndt_online_resources` | URL risorse online |
@@ -267,6 +267,22 @@ Il plugin crea automaticamente le seguenti tabelle:
 | `rndt_conformity` | Dichiarazioni conformità |
 | `rndt_service_operations` | Operazioni servizio (ISO 19119) |
 | `rndt_coupled_resources` | Risorse accoppiate servizio-dataset |
+
+### Aggiornamento dello schema
+
+Le tabelle si creano all'attivazione del plugin. Le colonne aggiunte nelle
+versioni successive (elenco in `RNDT_Schema_Upgrade::get_added_columns()`)
+vengono aggiunte automaticamente al primo caricamento del plugin aggiornato,
+senza disattivarlo. La versione applicata è nell'opzione `rndt_schema_version`.
+Se l'utente del database non ha il permesso di `ALTER TABLE`, l'errore finisce
+nell'opzione `rndt_schema_upgrade_error` e il tentativo si ripete dopo un'ora.
+
+### Nomi di campo: form e database
+
+Il form e il generatore XML usano nomi come `role_type`, `phone`, `url`; le
+tabelle usano `context`, `phone_voice`, `online_resource_url`. La
+corrispondenza è definita solo in `includes/metadata/class-rndt-field-map.php`:
+chi legge o scrive le tabelle delle relazioni deve passare da lì.
 
 ---
 
@@ -290,6 +306,18 @@ npm run lint:css
 # Formatta codice
 npm run format
 ```
+
+### Test
+
+```bash
+# Sintassi PHP + test (serve Docker, non PHP locale)
+sh tests/run.sh
+```
+
+`tests/xml-export.test.php` salva un dataset e un servizio con tutti i campi
+del form, come fa il wizard, poi genera l'XML come l'export e controlla che
+ogni valore sia nell'elemento ISO 19139 giusto. Il database è finto, in
+memoria, ma rifiuta le colonne che non esistono nei `CREATE TABLE` reali.
 
 ### Struttura cartelle
 

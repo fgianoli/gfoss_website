@@ -105,6 +105,30 @@ class RNDT_XML_Generator {
     }
 
     /**
+     * Relazione del metadato con i nomi di campo del form
+     *
+     * Il repository restituisce le righe con i nomi delle colonne DB (context,
+     * phone_voice, degree...); il generatore lavora con i nomi del form.
+     *
+     * @param string $name responsible_parties, online_resources, distribution_formats,
+     *                     conformity, service_operations o coupled_resources
+     * @return array[]
+     */
+    private function relation( $name ) {
+        $sources = array(
+            'responsible_parties'  => array( 'get_responsible_parties', 'party_from_db' ),
+            'online_resources'     => array( 'get_online_resources', 'online_resource_from_db' ),
+            'distribution_formats' => array( 'get_distribution_formats', 'format_from_db' ),
+            'conformity'           => array( 'get_conformity', 'conformity_from_db' ),
+            'service_operations'   => array( 'get_service_operations', 'operation_from_db' ),
+            'coupled_resources'    => array( 'get_coupled_resources', 'coupled_from_db' ),
+        );
+        list( $getter, $map ) = $sources[ $name ];
+        $rows = $this->metadata->$getter();
+        return array_map( array( 'RNDT_Field_Map', $map ), is_array( $rows ) ? $rows : array() );
+    }
+
+    /**
      * Crea elemento root MD_Metadata con namespace
      *
      * @return DOMElement
@@ -234,7 +258,7 @@ class RNDT_XML_Generator {
      * @param string     $role_type Tipo ruolo (metadata_contact, resource_poc, distributor)
      */
     private function append_contacts( $parent, $tag_name, $role_type ) {
-        $parties = $this->metadata->get_responsible_parties();
+        $parties = $this->relation( 'responsible_parties' );
 
         foreach ( $parties as $party ) {
             if ( $party['role_type'] === $role_type ) {
@@ -432,9 +456,9 @@ class RNDT_XML_Generator {
         $rsid_inner->appendChild( $code );
 
         // Code space
-        if ( ! empty( $this->metadata->reference_system_code_space ) ) {
+        if ( ! empty( $this->metadata->reference_system_codespace ) ) {
             $cs = $this->create_element( 'gmd:codeSpace' );
-            $cs->appendChild( $this->create_character_string( $this->metadata->reference_system_code_space ) );
+            $cs->appendChild( $this->create_character_string( $this->metadata->reference_system_codespace ) );
             $rsid_inner->appendChild( $cs );
         }
 
@@ -550,8 +574,8 @@ class RNDT_XML_Generator {
         $this->append_language( $di, 'language', $this->metadata->resource_language ?? 'ita' );
 
         // Character set
-        if ( ! empty( $this->metadata->dataset_character_set ) ) {
-            $this->append_character_set( $di, $this->metadata->dataset_character_set );
+        if ( ! empty( $this->metadata->character_set ) ) {
+            $this->append_character_set( $di, $this->metadata->character_set );
         }
 
         // Topic category
@@ -623,11 +647,13 @@ class RNDT_XML_Generator {
         );
         $si->appendChild( $ct );
 
-        // Coupled resources
-        $this->append_coupled_resources( $si );
+        // Lo schema srv vuole containsOperations prima di operatesOn.
 
         // Contains operations
         $this->append_service_operations( $si );
+
+        // Coupled resources (srv:operatesOn)
+        $this->append_coupled_resources( $si );
 
         return $si;
     }
@@ -759,19 +785,30 @@ class RNDT_XML_Generator {
     private function append_keywords( $parent ) {
         $keywords = $this->metadata->get_keywords();
 
-        // Raggruppa per thesaurus
+        // Raggruppa per titolo del thesaurus ('' = parole chiave libere).
+        // Le categorie tematiche ISO hanno il loro elemento gmd:topicCategory
+        // e non vanno ripetute qui.
         $grouped = array();
-        foreach ( $keywords as $kw ) {
-            $thesaurus = $kw['thesaurus_name'] ?? 'free';
+        foreach ( $keywords as $row ) {
+            if ( RNDT_Field_Map::is_topic_category( $row ) ) {
+                continue;
+            }
+            $kw = RNDT_Field_Map::keyword_for_xml( $row );
+            if ( '' === $kw['keyword'] ) {
+                continue;
+            }
+            $thesaurus = '' === $kw['thesaurus_title'] ? 'free' : $kw['thesaurus_title'];
             if ( ! isset( $grouped[ $thesaurus ] ) ) {
                 $grouped[ $thesaurus ] = array(
                     'keywords' => array(),
-                    'thesaurus_title' => $kw['thesaurus_title'] ?? '',
-                    'thesaurus_date' => $kw['thesaurus_date'] ?? '',
-                    'thesaurus_date_type' => $kw['thesaurus_date_type'] ?? 'publication',
+                    'thesaurus_title' => $kw['thesaurus_title'],
+                    'thesaurus_date' => $kw['thesaurus_date'],
+                    'thesaurus_date_type' => $kw['thesaurus_date_type'],
                 );
             }
-            $grouped[ $thesaurus ]['keywords'][] = $kw['keyword'];
+            if ( ! in_array( $kw['keyword'], $grouped[ $thesaurus ]['keywords'], true ) ) {
+                $grouped[ $thesaurus ]['keywords'][] = $kw['keyword'];
+            }
         }
 
         foreach ( $grouped as $thesaurus => $data ) {
@@ -837,6 +874,14 @@ class RNDT_XML_Generator {
         $lc = $this->create_element( 'gmd:resourceConstraints' );
         $md_lc = $this->create_element( 'gmd:MD_LegalConstraints' );
 
+        // Use limitation: lo schema ISO 19139 lo vuole come primo figlio
+        // (è ereditato da MD_Constraints), prima dei vincoli legali.
+        if ( ! empty( $this->metadata->use_limitation ) ) {
+            $ul = $this->create_element( 'gmd:useLimitation' );
+            $ul->appendChild( $this->create_character_string( $this->metadata->use_limitation ) );
+            $md_lc->appendChild( $ul );
+        }
+
         // Access constraints
         if ( ! empty( $this->metadata->access_constraints ) ) {
             $ac = $this->create_element( 'gmd:accessConstraints' );
@@ -870,13 +915,6 @@ class RNDT_XML_Generator {
             $md_lc->appendChild( $oc );
         }
 
-        // Use limitation
-        if ( ! empty( $this->metadata->use_limitation ) ) {
-            $ul = $this->create_element( 'gmd:useLimitation' );
-            $ul->appendChild( $this->create_character_string( $this->metadata->use_limitation ) );
-            $md_lc->appendChild( $ul );
-        }
-
         $lc->appendChild( $md_lc );
         $parent->appendChild( $lc );
 
@@ -907,14 +945,14 @@ class RNDT_XML_Generator {
      */
     private function append_spatial_resolution( $parent ) {
         // Equivalent scale
-        if ( ! empty( $this->metadata->equivalent_scale ) ) {
+        if ( ! empty( $this->metadata->spatial_resolution_scale ) ) {
             $sr = $this->create_element( 'gmd:spatialResolution' );
             $md_res = $this->create_element( 'gmd:MD_Resolution' );
             $es = $this->create_element( 'gmd:equivalentScale' );
             $rf = $this->create_element( 'gmd:MD_RepresentativeFraction' );
             $den = $this->create_element( 'gmd:denominator' );
             $int = $this->create_element( 'gco:Integer' );
-            $int->nodeValue = $this->metadata->equivalent_scale;
+            $int->nodeValue = (int) $this->metadata->spatial_resolution_scale;
             $den->appendChild( $int );
             $rf->appendChild( $den );
             $es->appendChild( $rf );
@@ -924,13 +962,13 @@ class RNDT_XML_Generator {
         }
 
         // Distance
-        if ( ! empty( $this->metadata->distance_value ) ) {
+        if ( ! empty( $this->metadata->spatial_resolution_distance ) ) {
             $sr = $this->create_element( 'gmd:spatialResolution' );
             $md_res = $this->create_element( 'gmd:MD_Resolution' );
             $dist = $this->create_element( 'gmd:distance' );
             $gco_dist = $this->create_element( 'gco:Distance' );
-            $gco_dist->setAttribute( 'uom', $this->metadata->distance_uom ?? 'm' );
-            $gco_dist->nodeValue = $this->metadata->distance_value;
+            $gco_dist->setAttribute( 'uom', $this->metadata->spatial_resolution_units ?: 'm' );
+            $gco_dist->nodeValue = $this->metadata->spatial_resolution_distance;
             $dist->appendChild( $gco_dist );
             $md_res->appendChild( $dist );
             $sr->appendChild( $md_res );
@@ -944,7 +982,7 @@ class RNDT_XML_Generator {
      * @param DOMElement $parent Elemento parent
      */
     private function append_topic_categories( $parent ) {
-        $categories = $this->metadata->topic_categories ?? array();
+        $categories = $this->metadata->get_topic_categories();
 
         foreach ( $categories as $cat ) {
             $tc = $this->create_element( 'gmd:topicCategory' );
@@ -1046,7 +1084,7 @@ class RNDT_XML_Generator {
      * @param DOMElement $parent Elemento parent
      */
     private function append_coupled_resources( $parent ) {
-        $resources = $this->metadata->get_coupled_resources();
+        $resources = $this->relation( 'coupled_resources' );
 
         foreach ( $resources as $res ) {
             $or = $this->doc->createElementNS( RNDT_XML_Namespaces::SRV, 'srv:operatesOn' );
@@ -1068,7 +1106,7 @@ class RNDT_XML_Generator {
      * @param DOMElement $parent Elemento parent
      */
     private function append_service_operations( $parent ) {
-        $operations = $this->metadata->get_service_operations();
+        $operations = $this->relation( 'service_operations' );
 
         foreach ( $operations as $op ) {
             $co = $this->doc->createElementNS( RNDT_XML_Namespaces::SRV, 'srv:containsOperations' );
@@ -1108,15 +1146,14 @@ class RNDT_XML_Generator {
         $md_dist = $this->create_element( 'gmd:MD_Distribution' );
 
         // Distribution formats
-        $formats = $this->metadata->get_distribution_formats();
+        $formats = $this->relation( 'distribution_formats' );
         foreach ( $formats as $format ) {
             $df = $this->create_element( 'gmd:distributionFormat' );
             $md_format = $this->create_element( 'gmd:MD_Format' );
 
-            // Supporta sia nomi DB (format_name) che frontend (name)
-            $fmt_name = $format['format_name'] ?? $format['name'] ?? '';
-            $fmt_version = $format['format_version'] ?? $format['version'] ?? '';
-            $fmt_spec = $format['format_spec'] ?? $format['specification'] ?? '';
+            $fmt_name = $format['name'];
+            $fmt_version = $format['version'];
+            $fmt_spec = $format['specification'];
 
             $name = $this->create_element( 'gmd:name' );
             $name->appendChild( $this->create_character_string( $fmt_name ) );
@@ -1156,7 +1193,7 @@ class RNDT_XML_Generator {
      * @param DOMElement $parent Elemento parent
      */
     private function append_distributor( $parent ) {
-        $parties = $this->metadata->get_responsible_parties();
+        $parties = $this->relation( 'responsible_parties' );
 
         foreach ( $parties as $party ) {
             if ( $party['role_type'] === 'distributor' ) {
@@ -1177,7 +1214,7 @@ class RNDT_XML_Generator {
      * @param DOMElement $parent Elemento parent
      */
     private function append_transfer_options( $parent ) {
-        $resources = $this->metadata->get_online_resources();
+        $resources = $this->relation( 'online_resources' );
 
         if ( empty( $resources ) ) {
             return;
@@ -1281,11 +1318,11 @@ class RNDT_XML_Generator {
         $this->append_conformity( $dq );
 
         // Lineage
-        if ( ! empty( $this->metadata->lineage ) ) {
+        if ( ! empty( $this->metadata->lineage_statement ) ) {
             $li = $this->create_element( 'gmd:lineage' );
             $li_inner = $this->create_element( 'gmd:LI_Lineage' );
             $stmt = $this->create_element( 'gmd:statement' );
-            $stmt->appendChild( $this->create_character_string( $this->metadata->lineage ) );
+            $stmt->appendChild( $this->create_character_string( $this->metadata->lineage_statement ) );
             $li_inner->appendChild( $stmt );
             $li->appendChild( $li_inner );
             $dq->appendChild( $li );
@@ -1301,7 +1338,7 @@ class RNDT_XML_Generator {
      * @param DOMElement $parent Elemento parent
      */
     private function append_conformity( $parent ) {
-        $conformities = $this->metadata->get_conformity();
+        $conformities = $this->relation( 'conformity' );
 
         foreach ( $conformities as $conf ) {
             $report = $this->create_element( 'gmd:report' );
@@ -1346,7 +1383,7 @@ class RNDT_XML_Generator {
 
             // Explanation
             $expl = $this->create_element( 'gmd:explanation' );
-            $expl->appendChild( $this->create_character_string( $conf['explanation'] ?? 'Vedere specifica citata' ) );
+            $expl->appendChild( $this->create_character_string( $conf['explanation'] ?: 'Vedere specifica citata' ) );
             $conf_result->appendChild( $expl );
 
             // Pass

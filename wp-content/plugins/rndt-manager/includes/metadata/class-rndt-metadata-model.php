@@ -84,6 +84,48 @@ class RNDT_Metadata_Model {
     public $abstract = '';
 
     /**
+     * Titolo alternativo (gmd:alternateTitle)
+     *
+     * @var string
+     */
+    public $alternate_title = '';
+
+    /**
+     * Scopo della risorsa (gmd:purpose)
+     *
+     * @var string
+     */
+    public $purpose = '';
+
+    /**
+     * Stato della risorsa, codice MD_ProgressCode (gmd:status)
+     *
+     * @var string
+     */
+    public $status = '';
+
+    /**
+     * Edizione (gmd:edition)
+     *
+     * @var string
+     */
+    public $edition = '';
+
+    /**
+     * Nome della serie di appartenenza (gmd:series/gmd:name)
+     *
+     * @var string
+     */
+    public $series_name = '';
+
+    /**
+     * Numero nella serie (gmd:series/gmd:issueIdentification)
+     *
+     * @var string
+     */
+    public $series_issue = '';
+
+    /**
      * Lingua della risorsa (codice ISO 639-2/B)
      *
      * @var string
@@ -552,6 +594,12 @@ class RNDT_Metadata_Model {
             'parent_identifier'           => $this->parent_identifier,
             'title'                       => $this->title,
             'abstract'                    => $this->abstract,
+            'alternate_title'             => $this->alternate_title,
+            'purpose'                     => $this->purpose,
+            'status'                      => $this->status,
+            'edition'                     => $this->edition,
+            'series_name'                 => $this->series_name,
+            'series_issue'                => $this->series_issue,
             'resource_language'           => $this->resource_language,
             'character_set'               => $this->character_set,
             'hierarchy_level_name'        => $this->hierarchy_level_name,
@@ -599,8 +647,13 @@ class RNDT_Metadata_Model {
             'updated_by'                  => $this->updated_by,
         );
 
+        // Alias con i nomi usati dal form e dal validatore.
+        $data['equivalent_scale']            = $this->spatial_resolution_scale;
+        $data['reference_system_code_space'] = $this->reference_system_codespace;
+
         if ( $include_relations ) {
             $data['keywords']            = $this->get_keywords();
+            $data['topic_categories']    = $this->get_topic_categories();
             $data['responsible_parties'] = $this->get_responsible_parties();
             $data['online_resources']    = $this->get_online_resources();
             $data['distribution_formats'] = $this->get_distribution_formats();
@@ -739,6 +792,18 @@ class RNDT_Metadata_Model {
             $this->keywords = RNDT_Metadata_Repository::get_instance()->get_keywords( $this->id );
         }
         return $this->keywords ?: array();
+    }
+
+    /**
+     * Codici delle categorie tematiche ISO (MD_TopicCategoryCode)
+     *
+     * Le categorie sono salvate tra le keyword con keyword_type
+     * 'topicCategory' e l'etichetta italiana.
+     *
+     * @return string[]
+     */
+    public function get_topic_categories() {
+        return RNDT_Field_Map::topic_category_codes( $this->get_keywords() );
     }
 
     /**

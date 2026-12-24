@@ -72,6 +72,12 @@ class RNDT_Manager {
         $this->plugin_name = 'rndt-manager';
 
         $this->load_dependencies();
+
+        // Colonne aggiunte dopo la prima installazione: le tabelle si creano
+        // solo all'attivazione, quindi un aggiornamento del plugin le aggiunge
+        // qui (una volta sola, poi è un semplice controllo di un'opzione).
+        RNDT_Schema_Upgrade::maybe_upgrade();
+
         $this->set_locale();
         $this->define_admin_hooks();
         $this->define_public_hooks();
@@ -91,6 +97,7 @@ class RNDT_Manager {
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/database/class-rndt-database-postgresql.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/database/class-rndt-database-wordpress.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/class-rndt-database.php';
+        require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/database/class-rndt-schema-upgrade.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/class-rndt-post-type.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/class-rndt-taxonomies.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/class-rndt-capabilities.php';
@@ -104,6 +111,7 @@ class RNDT_Manager {
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/codelists/class-rndt-epsg-codes.php';
 
         // Metadata
+        require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/metadata/class-rndt-field-map.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/metadata/class-rndt-metadata-model.php';
         require_once RNDT_MANAGER_PLUGIN_DIR . 'includes/metadata/class-rndt-metadata-repository.php';
 

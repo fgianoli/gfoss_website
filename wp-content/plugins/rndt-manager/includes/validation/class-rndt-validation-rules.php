@@ -241,7 +241,9 @@ class RNDT_Validation_Rules {
      */
     public static function has_inspire_keyword( $keywords ) {
         foreach ( $keywords as $kw ) {
-            if ( isset( $kw['thesaurus_name'] ) && $kw['thesaurus_name'] === 'inspire' ) {
+            // Il codice breve 'inspire' arriva dalle keyword aggiunte a mano,
+            // il nome completo 'GEMET - INSPIRE themes, version 1.0' dai temi spuntati.
+            if ( isset( $kw['thesaurus_name'] ) && stripos( $kw['thesaurus_name'], 'inspire' ) !== false ) {
                 return true;
             }
             if ( isset( $kw['thesaurus_title'] ) && stripos( $kw['thesaurus_title'], 'INSPIRE' ) !== false ) {
