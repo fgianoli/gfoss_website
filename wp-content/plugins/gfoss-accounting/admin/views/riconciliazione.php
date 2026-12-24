@@ -4,8 +4,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /** Riconciliazione: quote pagate (PayPal/bonifico/contanti) ↔ movimenti contabili. */
 
-$year     = isset( $_GET['anno'] ) ? (int) $_GET['anno'] : (int) gmdate( 'Y' );
-$year_now = (int) gmdate( 'Y' );
+$year     = isset( $_GET['anno'] ) ? (int) $_GET['anno'] : (int) current_time( 'Y' );
+$year_now = (int) current_time( 'Y' );
 $msg      = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
 
 if ( ! class_exists( '\\GFOSS_Members\\Quote' ) ) {
@@ -17,9 +17,27 @@ $paid    = array_filter( $quote, static fn( $q ) => ( $q['stato'] ?? '' ) === 'p
 $missing = 0;
 foreach ( $paid as $q ) { if ( ! Movement::exists_for_quota( (int) $q['id'] ) ) { $missing++; } }
 $eur = static fn( $n ) => number_format_i18n( (float) $n, 2 ) . ' €';
+
+// Doppioni storici: finche' ci sono, il vincolo UNIQUE su quota_id non si puo' aggiungere.
+$dups = Schema::has_unique_quota() ? [] : Schema::duplicate_quote();
 ?>
 <div class="wrap">
     <h1>Riconciliazione quote ↔ contabilità</h1>
+
+    <?php if ( $dups ) : ?>
+        <div class="notice notice-error">
+            <p><strong>Movimenti doppi per la stessa quota.</strong> Elimina i doppioni lasciando un solo movimento per quota: dopo l'ultimo il sito attiva da solo il controllo che impedisce nuovi doppi.</p>
+            <ul style="list-style:disc;margin-left:2em">
+                <?php foreach ( $dups as $d ) : ?>
+                    <li>Quota #<?php echo (int) $d['quota_id']; ?>: movimenti
+                        <?php foreach ( explode( ',', (string) $d['ids'] ) as $mid ) : ?>
+                            <a href="<?php echo esc_url( admin_url( 'admin.php?page=gfoss-movimento-edit&id=' . (int) $mid ) ); ?>">#<?php echo (int) $mid; ?></a>
+                        <?php endforeach; ?>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+        </div>
+    <?php endif; ?>
 
     <?php if ( $msg === 'reconciled' ) : ?>
         <div class="notice notice-success is-dismissible"><p><?php printf( esc_html__( 'Creati %d movimenti mancanti.', 'gfoss-accounting' ), (int) ( $_GET['n'] ?? 0 ) ); ?></p></div>

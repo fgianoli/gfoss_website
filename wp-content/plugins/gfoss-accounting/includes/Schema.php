@@ -3,9 +3,20 @@ namespace GFOSS_Accounting;
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
+/**
+ * Tabelle del plugin e migrazioni.
+ *
+ * Versione 3:
+ * - documento_file, nome del file allegato nella cartella privata (vedi Documento);
+ * - donazione_id con UNIQUE, per non registrare due volte la stessa donazione;
+ * - UNIQUE su quota_id, aggiunto fuori da dbDelta perche' fallirebbe sui doppioni storici.
+ */
 class Schema {
 
-    public const DB_VERSION = '2';
+    public const DB_VERSION = '3';
+
+    /** Transient che limita a un tentativo l'ora l'aggiunta del vincolo UNIQUE su quota_id. */
+    private const UNIQUE_RETRY = 'gfoss_acc_unique_quota_retry';
 
     public static function table_movement(): string { global $wpdb; return $wpdb->prefix . 'gfoss_movement'; }
     public static function table_category(): string { global $wpdb; return $wpdb->prefix . 'gfoss_acc_cat'; }
@@ -13,6 +24,12 @@ class Schema {
     public static function maybe_upgrade(): void {
         if ( get_option( 'gfoss_accounting_db_version' ) !== self::DB_VERSION ) {
             self::install();
+        }
+        // Se il vincolo su quota_id manca (doppioni presenti al momento della
+        // migrazione) si riprova al massimo una volta l'ora.
+        if ( ! get_transient( self::UNIQUE_RETRY ) && ! self::has_unique_quota() ) {
+            set_transient( self::UNIQUE_RETRY, 1, HOUR_IN_SECONDS );
+            self::add_unique_quota();
         }
     }
 
@@ -42,7 +59,9 @@ class Schema {
             descrizione VARCHAR(255) NOT NULL,
             socio_id BIGINT UNSIGNED NULL DEFAULT NULL,
             quota_id BIGINT UNSIGNED NULL DEFAULT NULL,
+            donazione_id BIGINT UNSIGNED NULL DEFAULT NULL,
             documento_url VARCHAR(255) NULL DEFAULT NULL,
+            documento_file VARCHAR(255) NULL DEFAULT NULL,
             metodo VARCHAR(32) NULL DEFAULT NULL,
             fin_5x1000 TINYINT(1) NOT NULL DEFAULT 0,
             note TEXT NULL,
@@ -52,7 +71,8 @@ class Schema {
             KEY data (data),
             KEY tipo (tipo),
             KEY categoria_slug (categoria_slug),
-            KEY socio_id (socio_id)
+            KEY socio_id (socio_id),
+            UNIQUE KEY uniq_donazione (donazione_id)
         ) $charset;";
 
         dbDelta( $sql_cat );
@@ -79,6 +99,47 @@ class Schema {
             ) );
         }
 
+        self::add_unique_quota();
+
         update_option( 'gfoss_accounting_db_version', self::DB_VERSION, false );
+    }
+
+    // ------------------------------------------------------------------
+    // Vincolo UNIQUE su quota_id
+    // ------------------------------------------------------------------
+
+    /** Vero se la tabella movimenti ha gia' l'indice UNIQUE su quota_id. */
+    public static function has_unique_quota(): bool {
+        global $wpdb;
+        $t = self::table_movement();
+        return (bool) $wpdb->get_var( "SHOW INDEX FROM $t WHERE Key_name = 'uniq_quota'" );
+    }
+
+    /**
+     * Quote collegate a piu' di un movimento (doppioni creati prima del vincolo).
+     * @return array<int, array{quota_id:string, n:string, ids:string}>
+     */
+    public static function duplicate_quote(): array {
+        global $wpdb;
+        $t = self::table_movement();
+        return $wpdb->get_results(
+            "SELECT quota_id, COUNT(*) AS n, GROUP_CONCAT(id ORDER BY id) AS ids
+             FROM $t WHERE quota_id IS NOT NULL
+             GROUP BY quota_id HAVING COUNT(*) > 1",
+            ARRAY_A
+        ) ?: [];
+    }
+
+    /**
+     * Aggiunge il vincolo UNIQUE su quota_id, che impedisce i movimenti doppi
+     * quando hook e riconciliazione girano insieme. Con doppioni gia' presenti
+     * non tocca nulla: vanno eliminati a mano (li elenca la pagina Riconciliazione).
+     */
+    public static function add_unique_quota(): bool {
+        global $wpdb;
+        if ( self::has_unique_quota() ) { return true; }
+        if ( self::duplicate_quote() ) { return false; }
+        $t = self::table_movement();
+        return false !== $wpdb->query( "ALTER TABLE $t ADD UNIQUE KEY uniq_quota (quota_id)" );
     }
 }

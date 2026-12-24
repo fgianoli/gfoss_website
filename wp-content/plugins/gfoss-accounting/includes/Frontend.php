@@ -25,7 +25,7 @@ class Frontend {
     public static function handle_ricevute_csv(): void {
         if ( ! self::can_view() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_acc_fe' );
-        $year = (int) ( $_POST['anno'] ?? gmdate( 'Y' ) );
+        $year = (int) ( $_POST['anno'] ?? current_time( 'Y' ) );
         $rows = \GFOSS_Members\Quote::ricevute_for_year( $year );
         nocache_headers();
         header( 'Content-Type: text/csv; charset=UTF-8' );
@@ -34,7 +34,9 @@ class Frontend {
         fwrite( $out, "\xEF\xBB\xBF" ); // BOM UTF-8 per Excel
         fputcsv( $out, [ 'Numero', 'Anno', 'Data pagamento', 'Socio', 'Email', 'Importo', 'Metodo', 'Data verbale', 'Pagatore' ] );
         foreach ( $rows as $r ) {
-            fputcsv( $out, [ $r['ricevuta_numero'], $r['anno'], $r['data_pagamento'], $r['display_name'], $r['user_email'], number_format( (float) $r['importo'], 2, ',', '' ), \GFOSS_Members\Quote::metodo_label( (string) $r['metodo'] ), $r['verbale_data'], $r['pagatore_nome'] ] );
+            // Nome e pagatore li scrive il socio: csv_safe neutralizza le formule (= + - @).
+            $cells = [ $r['ricevuta_numero'], $r['anno'], $r['data_pagamento'], $r['display_name'], $r['user_email'], number_format( (float) $r['importo'], 2, ',', '' ), \GFOSS_Members\Quote::metodo_label( (string) $r['metodo'] ), $r['verbale_data'], $r['pagatore_nome'] ];
+            fputcsv( $out, array_map( [ Export::class, 'csv_safe' ], $cells ) );
         }
         fclose( $out );
         exit;
@@ -43,8 +45,8 @@ class Frontend {
     public static function handle_cassa_save(): void {
         if ( ! self::can_edit() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_acc_fe' );
-        $year = (int) ( $_POST['anno'] ?? gmdate( 'Y' ) );
-        $val  = (float) str_replace( ',', '.', (string) ( $_POST['cassa_iniziale'] ?? '0' ) );
+        $year = (int) ( $_POST['anno'] ?? current_time( 'Y' ) );
+        $val  = Movement::parse_amount( (string) wp_unslash( $_POST['cassa_iniziale'] ?? '0' ) );
         Bilancio::set_cassa_iniziale( $year, $val );
         $url = wp_get_referer() ?: home_url( '/' );
         wp_safe_redirect( add_query_arg( [ 'acc_anno' => $year, 'msg' => 'cassa' ], remove_query_arg( [ 'msg', 'mov_edit' ], $url ) ) );
@@ -54,7 +56,7 @@ class Frontend {
     public static function handle_bilancio_pdf(): void {
         if ( ! self::can_view() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_acc_fe' );
-        $year = (int) ( $_POST['anno'] ?? gmdate( 'Y' ) );
+        $year = (int) ( $_POST['anno'] ?? current_time( 'Y' ) );
         $pdf  = Bilancio::generate_pdf( $year );
         if ( $pdf instanceof \WP_Error ) { self::back( 'pdf_err' ); }
         nocache_headers();
@@ -100,15 +102,15 @@ class Frontend {
         check_admin_referer( 'gfoss_acc_fe' );
         $slug = sanitize_key( (string) ( $_POST['categoria_slug'] ?? '' ) );
         $data = [
-            'data'           => sanitize_text_field( wp_unslash( $_POST['data'] ?? gmdate( 'Y-m-d' ) ) ),
+            'data'           => sanitize_text_field( wp_unslash( $_POST['data'] ?? current_time( 'Y-m-d' ) ) ),
             'tipo'           => self::tipo_for_slug( $slug ),
             'categoria_slug' => $slug,
-            'importo'        => (float) str_replace( ',', '.', (string) ( $_POST['importo'] ?? '0' ) ),
+            'importo'        => Movement::parse_amount( (string) wp_unslash( $_POST['importo'] ?? '0' ) ),
             'descrizione'    => sanitize_text_field( wp_unslash( $_POST['descrizione'] ?? '' ) ),
             'metodo'         => sanitize_text_field( wp_unslash( $_POST['metodo'] ?? '' ) ),
             'fin_5x1000'     => ! empty( $_POST['fin_5x1000'] ) ? 1 : 0,
         ];
-        if ( $slug === '' || $data['importo'] <= 0 ) { self::back( 'err' ); }
+        if ( ! isset( self::label_map()[ $slug ] ) || $data['importo'] <= 0 ) { self::back( 'err' ); }
 
         $id = (int) ( $_POST['mov_id'] ?? 0 );
         if ( $id ) { Movement::update( $id, $data ); } else { Movement::create( $data ); }
@@ -128,7 +130,7 @@ class Frontend {
         }
         $action = esc_url( admin_url( 'admin-post.php' ) );
         $nonce  = wp_nonce_field( 'gfoss_acc_fe', '_wpnonce', true, false );
-        $year   = (int) ( $_GET['acc_anno'] ?? gmdate( 'Y' ) );
+        $year   = (int) ( $_GET['acc_anno'] ?? current_time( 'Y' ) );
         $msg    = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
         $edit   = (int) ( $_GET['mov_edit'] ?? 0 );
         $ed     = $edit ? Movement::get( $edit ) : null;
@@ -152,7 +154,7 @@ class Frontend {
 
         // Selettore anno
         echo '<form method="get" style="margin-bottom:1rem"><label>Anno: <select name="acc_anno" class="gf-select" onchange="this.form.submit()" style="max-width:140px">';
-        for ( $y = (int) gmdate( 'Y' ) + 1; $y >= 2007; $y-- ) { echo '<option value="' . $y . '" ' . selected( $y, $year, false ) . '>' . $y . '</option>'; }
+        for ( $y = (int) current_time( 'Y' ) + 1; $y >= 2007; $y-- ) { echo '<option value="' . $y . '" ' . selected( $y, $year, false ) . '>' . $y . '</option>'; }
         echo '</select></label></form>';
 
         // Form movimento (solo chi può scrivere)
@@ -161,7 +163,7 @@ class Frontend {
             echo '<form method="post" action="' . $action . '" class="gf-form">' . $nonce . '<input type="hidden" name="action" value="gfoss_acc_fe_save">';
             if ( $ed ) { echo '<input type="hidden" name="mov_id" value="' . (int) $ed['id'] . '">'; }
             echo '<div class="gf-grid">';
-            echo '<label class="gf-field"><span class="gf-field__lbl">Data</span><input type="date" name="data" value="' . esc_attr( $ed['data'] ?? gmdate( 'Y-m-d' ) ) . '"></label>';
+            echo '<label class="gf-field"><span class="gf-field__lbl">Data</span><input type="date" name="data" value="' . esc_attr( $ed['data'] ?? current_time( 'Y-m-d' ) ) . '"></label>';
             echo '<label class="gf-field"><span class="gf-field__lbl">Categoria *</span><select name="categoria_slug" required>';
             foreach ( [ 'entrata' => 'Entrate', 'uscita' => 'Uscite' ] as $tp => $glab ) {
                 echo '<optgroup label="' . esc_attr( $glab ) . '">';
@@ -194,7 +196,8 @@ class Frontend {
             $col   = $r['tipo'] === 'entrata' ? '#5DA34D' : '#C0392B';
             echo '<tr><td>' . esc_html( date_i18n( 'd/m/Y', strtotime( $r['data'] ) ) ) . '</td>';
             echo '<td>' . esc_html( $labels[ $r['categoria_slug'] ] ?? $r['categoria_slug'] ) . ( ! empty( $r['fin_5x1000'] ) ? ' <small class="gf-muted">(5×1000)</small>' : '' ) . '</td>';
-            echo '<td>' . esc_html( (string) $r['descrizione'] ) . '</td>';
+            $doc = ! empty( $r['documento_file'] ) ? ' <a href="' . esc_url( Documento::download_url( (int) $r['id'] ) ) . '" title="Scarica allegato" aria-label="Scarica allegato">📎</a>' : '';
+            echo '<td>' . esc_html( (string) $r['descrizione'] ) . $doc . '</td>';
             echo '<td style="text-align:right;color:' . $col . ';font-weight:600">' . $segno . ' ' . esc_html( $eur( $r['importo'] ) ) . '</td>';
             if ( self::can_edit() ) {
                 echo '<td style="white-space:nowrap"><a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( add_query_arg( 'mov_edit', (int) $r['id'], remove_query_arg( 'msg' ) ) ) . '">Modifica</a> '

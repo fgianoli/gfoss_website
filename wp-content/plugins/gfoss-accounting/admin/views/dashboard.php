@@ -2,7 +2,7 @@
 namespace GFOSS_Accounting;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-$year = (int) ( $_GET['anno'] ?? gmdate( 'Y' ) );
+$year = (int) ( $_GET['anno'] ?? current_time( 'Y' ) );
 $t    = Movement::totals_year( $year );
 $cats = wp_list_pluck( Movement::categories(), 'label', 'slug' );
 ?>
@@ -11,7 +11,7 @@ $cats = wp_list_pluck( Movement::categories(), 'label', 'slug' );
         <form method="get" style="display:inline-block;margin-left:1rem">
             <input type="hidden" name="page" value="gfoss-contabilita">
             <select name="anno" onchange="this.form.submit()">
-                <?php for ( $y = (int) gmdate( 'Y' ) + 1; $y >= 2007; $y-- ) : ?>
+                <?php for ( $y = (int) current_time( 'Y' ) + 1; $y >= 2007; $y-- ) : ?>
                     <option <?php selected( $y, $year ); ?>><?php echo $y; ?></option>
                 <?php endfor; ?>
             </select>

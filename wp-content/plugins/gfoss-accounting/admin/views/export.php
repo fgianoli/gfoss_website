@@ -1,7 +1,7 @@
 <?php
 namespace GFOSS_Accounting;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
-$year = (int) gmdate( 'Y' );
+$year = (int) current_time( 'Y' );
 ?>
 <div class="wrap">
     <h1>Esporta CSV per il commercialista</h1>

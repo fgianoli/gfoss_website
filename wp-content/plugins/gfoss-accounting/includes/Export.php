@@ -15,7 +15,7 @@ class Export {
         if ( ! current_user_can( \GFOSS_Members\Roles::CAP_VIEW_ACCOUNTING ) ) { wp_die( 'forbidden', 403 ); }
         check_admin_referer( 'gfoss_acc_export' );
 
-        $year = (int) ( $_POST['anno'] ?? gmdate( 'Y' ) );
+        $year = (int) ( $_POST['anno'] ?? current_time( 'Y' ) );
         $rows = Movement::paginated( [ 'anno' => $year ], 1, 10000 )['rows'];
 
         nocache_headers();
@@ -42,7 +42,7 @@ class Export {
      * inserito a mano e potrebbero iniziare con = + - @ (eseguiti come formule da
      * Excel/LibreOffice). Prefissiamo un apice.
      */
-    private static function csv_safe( $value ): string {
+    public static function csv_safe( $value ): string {
         $s = (string) $value;
         if ( $s !== '' && in_array( $s[0], [ '=', '+', '-', '@', "\t", "\r" ], true ) ) {
             return "'" . $s;

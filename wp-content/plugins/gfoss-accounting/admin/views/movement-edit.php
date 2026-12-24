@@ -2,19 +2,42 @@
 namespace GFOSS_Accounting;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
+/**
+ * Form di inserimento/modifica di un movimento.
+ * L'allegato va nella cartella privata (Documento), non nella Media Library.
+ */
+
 $id   = (int) ( $_GET['id'] ?? 0 );
-$mov  = $id ? Movement::get( $id ) : [
-    'data' => gmdate( 'Y-m-d' ), 'tipo' => 'entrata', 'categoria_slug' => '',
+$mov  = $id ? Movement::get( $id ) : null;
+if ( $id && ! $mov ) {
+    echo '<div class="wrap"><h1>Movimento non trovato</h1></div>'; return;
+}
+$mov  = $mov ?: [
+    'data' => current_time( 'Y-m-d' ), 'tipo' => 'entrata', 'categoria_slug' => '',
     'importo' => 0, 'descrizione' => '', 'metodo' => '', 'note' => '',
-    'socio_id' => null, 'quota_id' => null, 'documento_url' => '', 'fin_5x1000' => 0,
+    'socio_id' => null, 'quota_id' => null, 'documento_url' => '', 'documento_file' => '', 'fin_5x1000' => 0,
 ];
 $cats = Movement::categories();
-wp_enqueue_media();
+
+// Un allegato nella Media Library e' pubblico: lo segnaliamo per farlo spostare.
+$uploads   = wp_upload_dir( null, false );
+$legacy    = ! empty( $mov['documento_url'] ) && str_starts_with( (string) $mov['documento_url'], (string) $uploads['baseurl'] );
+$doc_err   = [
+    'ext'    => 'Formato dell\'allegato non ammesso.',
+    'size'   => 'Allegato troppo grande (massimo 10 MB).',
+    'upload' => 'Caricamento dell\'allegato non riuscito.',
+    'move'   => 'Impossibile salvare l\'allegato sul server.',
+];
+$err = sanitize_key( (string) ( $_GET['err'] ?? '' ) );
 ?>
 <div class="wrap">
     <h1><?php echo $id ? 'Modifica movimento' : 'Aggiungi movimento'; ?></h1>
 
-    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+    <?php if ( ( $_GET['msg'] ?? '' ) === 'doc_err' ) : ?>
+        <div class="notice notice-error"><p><?php echo esc_html( $doc_err[ $err ] ?? 'Errore sull\'allegato.' ); ?> Il movimento non è stato salvato.</p></div>
+    <?php endif; ?>
+
+    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" enctype="multipart/form-data">
         <input type="hidden" name="action" value="gfoss_movement_save">
         <?php wp_nonce_field( 'gfoss_movement_save' ); ?>
         <?php if ( $id ) : ?><input type="hidden" name="id" value="<?php echo (int) $id; ?>"><?php endif; ?>
@@ -60,11 +83,26 @@ wp_enqueue_media();
                 </td>
             </tr>
             <tr>
-                <th><label for="documento_url">Documento (ricevuta, fattura)</label></th>
+                <th><label for="documento_file">Documento (ricevuta, fattura)</label></th>
+                <td>
+                    <?php if ( ! empty( $mov['documento_file'] ) ) : ?>
+                        <p>
+                            <a href="<?php echo esc_url( Documento::download_url( (int) $id ) ); ?>"><?php echo esc_html( Documento::display_name( (string) $mov['documento_file'] ) ); ?></a>
+                            &nbsp;<label><input type="checkbox" name="documento_remove" value="1"> rimuovi</label>
+                        </p>
+                    <?php endif; ?>
+                    <input type="file" name="documento_file" id="documento_file" accept=".pdf,.jpg,.jpeg,.png,.xml,.p7m,.odt,.ods,.docx,.xlsx">
+                    <p class="description">Il file resta in una cartella non pubblica: lo scarica solo chi vede la contabilità. Un nuovo file sostituisce quello attuale.</p>
+                </td>
+            </tr>
+            <tr>
+                <th><label for="documento_url">Link esterno</label></th>
                 <td>
                     <input type="url" name="documento_url" id="documento_url" class="regular-text" value="<?php echo esc_attr( (string) $mov['documento_url'] ); ?>" placeholder="https://…">
-                    <button type="button" class="button" id="gfoss-acc-pick">Allega dalla Media Library</button>
-                    <span id="gfoss-acc-file"><?php if ( ! empty( $mov['documento_url'] ) ) : ?> <a href="<?php echo esc_url( $mov['documento_url'] ); ?>" target="_blank">apri allegato</a><?php endif; ?></span>
+                    <?php if ( ! empty( $mov['documento_url'] ) ) : ?> <a href="<?php echo esc_url( $mov['documento_url'] ); ?>" target="_blank" rel="noopener">apri</a><?php endif; ?>
+                    <?php if ( $legacy ) : ?>
+                        <p class="description" style="color:#b32d2e">Questo allegato è nella Media Library ed è raggiungibile da chiunque abbia il link. Scaricalo, caricalo qui sopra, svuota questo campo e poi eliminalo dalla Media Library.</p>
+                    <?php endif; ?>
                 </td>
             </tr>
             <tr>
@@ -82,20 +120,4 @@ wp_enqueue_media();
             <a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=gfoss-movimenti' ) ); ?>">Annulla</a>
         </p>
     </form>
-    <script>
-    (function(){
-        var b = document.getElementById('gfoss-acc-pick');
-        if (!b) return;
-        b.addEventListener('click', function(e){
-            e.preventDefault();
-            if (!window.wp || !wp.media) { window.alert('Media Library non disponibile: ricarica la pagina.'); return; }
-            var f = wp.media({ title:'Scegli ricevuta/fattura', multiple:false }).on('select', function(){
-                var att = f.state().get('selection').first().toJSON();
-                document.getElementById('documento_url').value = att.url;
-                document.getElementById('gfoss-acc-file').innerHTML = ' <a href="'+att.url+'" target="_blank">apri allegato</a>';
-            });
-            f.open();
-        });
-    })();
-    </script>
 </div>

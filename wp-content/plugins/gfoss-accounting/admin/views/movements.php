@@ -2,7 +2,7 @@
 namespace GFOSS_Accounting;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-$year      = (int) ( $_GET['anno']     ?? gmdate( 'Y' ) );
+$year      = (int) ( $_GET['anno']     ?? current_time( 'Y' ) );
 $tipo      = sanitize_key( (string) ( $_GET['tipo']     ?? '' ) );
 $categoria = sanitize_key( (string) ( $_GET['categoria']?? '' ) );
 $page      = max( 1, (int) ( $_GET['paged'] ?? 1 ) );
@@ -20,7 +20,7 @@ $msg       = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
     <form method="get" style="margin:1rem 0">
         <input type="hidden" name="page" value="gfoss-movimenti">
         <select name="anno">
-            <?php for ( $y = (int) gmdate( 'Y' ) + 1; $y >= 2007; $y-- ) : ?>
+            <?php for ( $y = (int) current_time( 'Y' ) + 1; $y >= 2007; $y-- ) : ?>
                 <option <?php selected( $y, $year ); ?>><?php echo $y; ?></option>
             <?php endfor; ?>
         </select>

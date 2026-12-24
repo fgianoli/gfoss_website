@@ -43,10 +43,43 @@ class Admin {
         if ( ! current_user_can( \GFOSS_Members\Roles::CAP_MANAGE_ACCOUNTING ) ) { wp_die( 'forbidden', 403 ); }
         check_admin_referer( 'gfoss_movement_save' );
 
-        $id   = (int) ( $_POST['id'] ?? 0 );
-        $data = wp_unslash( $_POST );
-        if ( $id ) { Movement::update( $id, $data ); }
-        else      { $id = Movement::create( $data ); }
+        $id  = (int) ( $_POST['id'] ?? 0 );
+        $old = $id ? Movement::get( $id ) : null;
+        if ( $id && ! $old ) { wp_die( 'Movimento non trovato.', 404 ); }
+
+        // Solo i campi del form: quota_id, socio_id, donazione_id e il nome del
+        // file su disco non si possono impostare da qui.
+        $post = wp_unslash( $_POST );
+        $data = array_intersect_key( $post, array_flip( [
+            'data', 'tipo', 'categoria_slug', 'importo', 'descrizione', 'metodo', 'documento_url', 'note',
+        ] ) );
+        $data['fin_5x1000'] = ! empty( $post['fin_5x1000'] ) ? 1 : 0;
+
+        // Allegato nella cartella privata: nuovo file, oppure rimozione di quello attuale.
+        $file = Documento::store_upload( 'documento_file' );
+        if ( $file instanceof \WP_Error ) {
+            $back = 'admin.php?page=gfoss-movimento-edit' . ( $id ? '&id=' . $id : '' );
+            wp_safe_redirect( admin_url( $back . '&msg=doc_err&err=' . rawurlencode( $file->get_error_code() ) ) );
+            exit;
+        }
+        $old_file = $old['documento_file'] ?? null;
+        if ( is_string( $file ) ) {
+            $data['documento_file'] = $file;
+        } elseif ( ! empty( $post['documento_remove'] ) ) {
+            $data['documento_file'] = null;
+        }
+
+        if ( $id ) {
+            Movement::update( $id, $data );
+        } else {
+            $id = Movement::create( $data );
+            if ( ! $id && is_string( $file ) ) { Documento::delete_file( $file ); }
+        }
+
+        // Il file precedente si cancella solo dopo che il movimento punta altrove.
+        if ( $old_file && array_key_exists( 'documento_file', $data ) && $data['documento_file'] !== $old_file ) {
+            Documento::delete_file( $old_file );
+        }
 
         wp_safe_redirect( admin_url( 'admin.php?page=gfoss-movimenti&msg=saved' ) );
         exit;
@@ -56,7 +89,7 @@ class Admin {
     public static function reconcile(): void {
         if ( ! current_user_can( \GFOSS_Members\Roles::CAP_MANAGE_ACCOUNTING ) ) { wp_die( 'forbidden', 403 ); }
         check_admin_referer( 'gfoss_acc_reconcile' );
-        $year    = (int) ( $_POST['anno'] ?? gmdate( 'Y' ) );
+        $year    = (int) ( $_POST['anno'] ?? current_time( 'Y' ) );
         $created = 0;
         if ( class_exists( '\\GFOSS_Members\\Quote' ) ) {
             foreach ( \GFOSS_Members\Quote::all_for_year( $year ) as $uid => $q ) {

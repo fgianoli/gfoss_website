@@ -4,8 +4,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /** Rendiconto annuale entrate/uscite per categoria + sezione 5×1000. */
 
-$year     = isset( $_GET['anno'] ) ? (int) $_GET['anno'] : (int) gmdate( 'Y' );
-$year_now = (int) gmdate( 'Y' );
+$year     = isset( $_GET['anno'] ) ? (int) $_GET['anno'] : (int) current_time( 'Y' );
+$year_now = (int) current_time( 'Y' );
 $t        = Movement::totals_year( $year );
 
 // Mappa slug => label.
