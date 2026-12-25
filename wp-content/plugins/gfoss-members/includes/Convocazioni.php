@@ -195,7 +195,13 @@ class Convocazioni {
         if ( $title === '' ) { self::back_manage( 'err' ); }
 
         $arr = [ 'post_type' => self::CPT, 'post_status' => 'publish', 'post_title' => $title ];
-        if ( $id ) { $arr['ID'] = $id; wp_update_post( $arr ); } else { $id = (int) wp_insert_post( $arr ); }
+        if ( $id ) {
+            // Solo convocazioni: un ID di altro tipo viene rifiutato.
+            $arr['ID'] = Post_Guard::require( $id, self::CPT, 'edit_post' )->ID;
+            wp_update_post( $arr );
+        } else {
+            $id = (int) wp_insert_post( $arr );
+        }
         if ( ! $id ) { self::back_manage( 'err' ); }
 
         update_post_meta( $id, '_gf_cv_data',     sanitize_text_field( wp_unslash( $_POST['data'] ?? '' ) ) );
@@ -209,7 +215,8 @@ class Convocazioni {
     public static function handle_conv_delete(): void {
         if ( ! current_user_can( Roles::CAP_MANAGE_ASSEMBLEE ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_conv_manage' );
-        wp_trash_post( (int) ( $_POST['conv_id'] ?? 0 ) );
+        $post = Post_Guard::require( (int) ( $_POST['conv_id'] ?? 0 ), self::CPT, 'edit_post' );
+        wp_trash_post( $post->ID );
         self::back_manage( 'deleted' );
     }
 
@@ -218,7 +225,7 @@ class Convocazioni {
         $nonce  = wp_nonce_field( 'gfoss_conv_manage', '_wpnonce', true, false );
         $msg    = sanitize_key( (string) ( $_GET['cvmsg'] ?? '' ) );
         $edit   = (int) ( $_GET['conv_edit'] ?? 0 );
-        $ed     = $edit ? get_post( $edit ) : null;
+        $ed     = Post_Guard::find( $edit, self::CPT, 'edit_post' );
         $m      = static fn( string $k ) => $ed ? esc_attr( (string) get_post_meta( $ed->ID, $k, true ) ) : '';
         $tipo   = $ed ? (string) get_post_meta( $ed->ID, '_gf_cv_tipo', true ) : 'ordinaria';
         $mod    = $ed ? (string) get_post_meta( $ed->ID, '_gf_cv_modalita', true ) : 'presenza';

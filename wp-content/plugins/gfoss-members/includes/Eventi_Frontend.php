@@ -32,8 +32,13 @@ class Eventi_Frontend {
         if ( $title === '' ) { self::back( 'err' ); }
 
         $postarr = [ 'post_type' => Eventi::CPT, 'post_status' => 'publish', 'post_title' => $title, 'post_content' => $body ];
-        if ( $id ) { $postarr['ID'] = $id; $id = (int) wp_update_post( $postarr ); }
-        else       { $id = (int) wp_insert_post( $postarr ); }
+        if ( $id ) {
+            // Solo eventi: un ID di altro tipo (pagina, documento riservato...) viene rifiutato.
+            $postarr['ID'] = Post_Guard::require( $id, Eventi::CPT )->ID;
+            $id = (int) wp_update_post( $postarr );
+        } else {
+            $id = (int) wp_insert_post( $postarr );
+        }
         if ( ! $id ) { self::back( 'err' ); }
 
         update_post_meta( $id, '_gf_ev_data',      sanitize_text_field( wp_unslash( $_POST['data'] ?? '' ) ) );
@@ -50,7 +55,8 @@ class Eventi_Frontend {
     public static function handle_delete(): void {
         if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_evento' );
-        wp_trash_post( (int) ( $_POST['evento_id'] ?? 0 ) );
+        $post = Post_Guard::require( (int) ( $_POST['evento_id'] ?? 0 ), Eventi::CPT );
+        wp_trash_post( $post->ID );
         self::back( 'deleted' );
     }
 
@@ -69,7 +75,7 @@ class Eventi_Frontend {
         $nonce  = wp_nonce_field( 'gfoss_evento', '_wpnonce', true, false );
         $msg    = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
         $edit   = (int) ( $_GET['ev_edit'] ?? 0 );
-        $ed     = $edit ? get_post( $edit ) : null;
+        $ed     = Post_Guard::find( $edit, Eventi::CPT );
         $m      = static fn( string $k ) => $ed ? esc_attr( (string) get_post_meta( $ed->ID, $k, true ) ) : '';
 
         ob_start();

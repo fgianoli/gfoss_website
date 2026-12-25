@@ -119,7 +119,8 @@ class Roles {
             'delete_published_rndt_metadata_items' => true,
             'edit_private_rndt_metadata_items'     => true,
             'delete_private_rndt_metadata_items'   => true,
-            'upload_files'                         => true,
+            // Niente upload_files: l'editor RNDT non usa la Media Library, e con
+            // quel permesso ogni socio poteva sfogliarla tutta (verbali compresi).
         ];
     }
 
@@ -156,9 +157,16 @@ class Roles {
             'publish_posts'          => true,
             'delete_posts'           => true,
             'delete_published_posts' => true,
+            'delete_others_posts'    => true,
             'manage_categories'      => true,
         ];
     }
+
+    /**
+     * Capability concesse in passato e poi tolte: vanno rimosse dai ruoli già
+     * salvati nel database, perché upsert_role() di suo aggiunge soltanto.
+     */
+    private const REVOKED_CAPS = [ 'upload_files' ];
 
     private static function upsert_role( string $slug, string $label, array $caps ): void {
         $existing = get_role( $slug );
@@ -166,6 +174,9 @@ class Roles {
             // Refresh caps without nuking the role (preserve user assignments).
             foreach ( $caps as $cap => $grant ) {
                 $existing->add_cap( $cap, (bool) $grant );
+            }
+            foreach ( self::REVOKED_CAPS as $cap ) {
+                if ( empty( $caps[ $cap ] ) && $existing->has_cap( $cap ) ) { $existing->remove_cap( $cap ); }
             }
             return;
         }

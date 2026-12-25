@@ -29,15 +29,21 @@ class News_Frontend {
         if ( $title === '' ) { self::back( 'err' ); }
 
         $arr = [ 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => $body ];
-        if ( $id ) { $arr['ID'] = $id; wp_update_post( $arr ); }
-        else       { wp_insert_post( $arr ); }
+        if ( $id ) {
+            // Solo articoli (news) che l'utente può modificare: mai pagine o altri tipi.
+            $arr['ID'] = Post_Guard::require( $id, 'post', 'edit_post' )->ID;
+            wp_update_post( $arr );
+        } else {
+            wp_insert_post( $arr );
+        }
         self::back( 'saved' );
     }
 
     public static function handle_delete(): void {
         if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_news' );
-        wp_trash_post( (int) ( $_POST['news_id'] ?? 0 ) );
+        $post = Post_Guard::require( (int) ( $_POST['news_id'] ?? 0 ), 'post', 'delete_post' );
+        wp_trash_post( $post->ID );
         self::back( 'deleted' );
     }
 
@@ -55,7 +61,7 @@ class News_Frontend {
         $nonce  = wp_nonce_field( 'gfoss_news', '_wpnonce', true, false );
         $msg    = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
         $edit   = (int) ( $_GET['news_edit'] ?? 0 );
-        $ed     = $edit ? get_post( $edit ) : null;
+        $ed     = Post_Guard::find( $edit, 'post', 'edit_post' );
 
         ob_start();
         echo '<div class="gf-area gf-vol">';
