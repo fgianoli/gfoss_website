@@ -18,13 +18,11 @@ class Rinnovo {
     }
 
     public static function paypal_url( int $user_id, int $year ): string {
-        // Pre-registra una quota "pending" così è visibile nello storico.
-        Quote::upsert( $user_id, $year, [
-            'importo' => Quote::default_amount(),
-            'metodo'  => 'paypal',
-            'stato'   => 'pending',
-            'note'    => 'In attesa di conferma PayPal',
-        ] );
+        // Pre-registra una quota "pending" così è visibile nello storico, ma solo se
+        // per quell'anno non c'è ancora niente: questo link si genera a ogni
+        // visualizzazione dell'area soci e in ogni promemoria, e non deve toccare
+        // una quota già registrata a mano.
+        Quote::ensure_pending( $user_id, $year, 'paypal', 'In attesa di conferma PayPal' );
 
         $bid    = defined( 'GFOSS_PAYPAL_BUTTON_ID' ) ? GFOSS_PAYPAL_BUTTON_ID : '';
         $amount = Quote::default_amount();

@@ -161,9 +161,10 @@ class Materiali {
         }
     }
 
+    /** File della risorsa (download protetto se riservata) oppure URL esterno. */
     private static function file_url( int $post_id ): string {
-        $att = (int) get_post_meta( $post_id, '_gf_ris_file', true );
-        if ( $att ) { return (string) wp_get_attachment_url( $att ); }
+        $url = Private_Files::url( $post_id );
+        if ( $url !== '' ) { return $url; }
         return (string) get_post_meta( $post_id, '_gf_ris_url', true );
     }
 

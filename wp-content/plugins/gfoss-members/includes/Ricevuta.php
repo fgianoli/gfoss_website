@@ -123,8 +123,17 @@ class Ricevuta {
 
         $e = static fn( $v ) => esc_html( (string) $v );
 
-        $metodo_map = [ 'bonifico' => 'un bonifico', 'paypal' => 'un pagamento tramite PayPal', 'contanti' => 'un versamento in contanti', 'carta' => 'un pagamento con carta' ];
-        $metodo_txt = $metodo_map[ (string) $row['metodo'] ] ?? 'un versamento';
+        // Testo del pagamento per canale: quelli attuali (banca/cassa/paypal/altro) e i
+        // valori storici. Solo il bonifico parla di versamento sul conto corrente.
+        $metodo_map = [
+            'banca'    => 'un bonifico sul proprio conto corrente',
+            'bonifico' => 'un bonifico sul proprio conto corrente',
+            'paypal'   => 'un pagamento tramite PayPal',
+            'cassa'    => 'un versamento in contanti',
+            'contanti' => 'un versamento in contanti',
+            'carta'    => 'un pagamento con carta',
+        ];
+        $metodo_txt = $metodo_map[ (string) $row['metodo'] ] ?? 'un pagamento';
 
         $nome_socio = $u ? $u->display_name : '';
 
@@ -184,7 +193,7 @@ class Ricevuta {
 
 <p>L'Associazione di Promozione Sociale denominata <strong>GFOSS.it APS</strong> con sede in Lungargine Gerolamo Rovetta, 28 - {$cap_e} Padova (PD)</p>
 <p class="dichiara">dichiara</p>
-<p>di aver ricevuto {$metodo_txt} di <strong>{$imp_e} EUR</strong> in data {$data_e} tramite versamento sul proprio conto corrente dal {$pag}. La somma ricevuta copre la quota associativa a GFOSS.it APS per il {$anno_e} di <strong>{$nome_e}</strong>.{$verbale}</p>
+<p>di aver ricevuto {$metodo_txt} di <strong>{$imp_e} EUR</strong> in data {$data_e} da {$pag}. La somma ricevuta copre la quota associativa a GFOSS.it APS per il {$anno_e} di <strong>{$nome_e}</strong>.{$verbale}</p>
 
 <p>L'ENTE dichiara inoltre la propria natura non commerciale ai sensi dell'art. 79, comma 5 del D.Lgs n.117 del 03/07/2017 e che pertanto, relativamente alle liberalità erogate, i donatori possono optare:</p>
 <ul>

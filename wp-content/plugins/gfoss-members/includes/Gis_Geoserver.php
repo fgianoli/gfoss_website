@@ -100,38 +100,58 @@ class Gis_Geoserver {
         self::request( 'POST', '/rest/security/roles/role/' . rawurlencode( $role ) );
         self::request( 'POST', '/rest/security/roles/role/' . rawurlencode( $role ) . '/user/' . rawurlencode( $user ) );
 
-        // 4. ACL: lettura/scrittura solo sul proprio workspace
+        // 4. ACL sul solo workspace del socio: lettura, scrittura e amministrazione.
+        // Senza ".a" (amministratore del workspace) il socio non vede il workspace
+        // nella console web e non può pubblicare layer.
         $rules = [
             $ws . '.*.r' => $role,
             $ws . '.*.w' => $role,
+            $ws . '.*.a' => $role,
         ];
         self::request( 'POST', '/rest/security/acl/layers', $rules );
 
-        // 5. Datastore PostGIS collegato allo schema del socio
-        if ( ! self::exists( '/rest/workspaces/' . rawurlencode( $ws ) . '/datastores/' . rawurlencode( $store ) ) ) {
-            $params = [
-                'host'                  => self::cfg( 'GFOSS_PG_INTERNAL_HOST', self::cfg( 'GFOSS_PG_HOST' ) ),
-                'port'                  => self::cfg( 'GFOSS_PG_PORT', '5432' ),
-                'database'              => self::cfg( 'GFOSS_PG_ADMIN_DB' ),
-                'schema'                => $base,
-                'user'                  => $user,
-                'passwd'                => $password,
-                'dbtype'               => 'postgis',
-                'Expose primary keys'  => 'true',
-            ];
-            $entries = [];
-            foreach ( $params as $k => $v ) {
-                $entries[] = [ '@key' => $k, '$' => (string) $v ];
-            }
-            $ds = [ 'dataStore' => [
-                'name'                 => $store,
-                'connectionParameters' => [ 'entry' => $entries ],
-            ] ];
-            $res = self::request( 'POST', '/rest/workspaces/' . rawurlencode( $ws ) . '/datastores', $ds );
-            if ( ! self::ok( $res ) ) { return self::err( 'datastore', $res ); }
+        // 5. Datastore PostGIS collegato allo schema del socio. Se esiste già si
+        // aggiorna con la nuova password: dopo "Rigenera password" PostGIS aveva la
+        // nuova e il datastore la vecchia, e tutti i layer davano errore.
+        $ds_path = '/rest/workspaces/' . rawurlencode( $ws ) . '/datastores/' . rawurlencode( $store );
+        $params  = [
+            'host'                => self::cfg( 'GFOSS_PG_INTERNAL_HOST', self::cfg( 'GFOSS_PG_HOST' ) ),
+            'port'                => self::cfg( 'GFOSS_PG_PORT', '5432' ),
+            'database'            => self::cfg( 'GFOSS_PG_ADMIN_DB' ),
+            'schema'              => $base,
+            'user'                => $user,
+            'passwd'              => $password,
+            'dbtype'              => 'postgis',
+            'Expose primary keys' => 'true',
+        ];
+        $entries = [];
+        foreach ( $params as $k => $v ) {
+            $entries[] = [ '@key' => $k, '$' => (string) $v ];
         }
+        $ds = [ 'dataStore' => [
+            'name'                 => $store,
+            'connectionParameters' => [ 'entry' => $entries ],
+        ] ];
+        $res = self::exists( $ds_path )
+            ? self::request( 'PUT', $ds_path, $ds )
+            : self::request( 'POST', '/rest/workspaces/' . rawurlencode( $ws ) . '/datastores', $ds );
+        if ( ! self::ok( $res ) ) { return self::err( 'datastore', $res ); }
 
         return true;
+    }
+
+    /** Elimina workspace (con i layer), regole ACL, ruolo e utente del socio. */
+    public static function drop( string $base ): bool {
+        if ( ! self::is_configured() ) { return false; }
+        $ws   = 'ws_' . $base;
+        $role = 'GIS_' . strtoupper( $base );
+        $ok   = self::ok( self::request( 'DELETE', '/rest/workspaces/' . rawurlencode( $ws ) . '?recurse=true' ) );
+        foreach ( [ 'r', 'w', 'a' ] as $mode ) {
+            self::request( 'DELETE', '/rest/security/acl/layers/' . rawurlencode( $ws . '.*.' . $mode ) );
+        }
+        self::request( 'DELETE', '/rest/security/roles/role/' . rawurlencode( $role ) );
+        self::request( 'DELETE', '/rest/security/usergroup/user/' . rawurlencode( $base ) );
+        return $ok;
     }
 
     public static function suspend( string $base ): bool {

@@ -180,7 +180,8 @@ class Volontari {
         ];
     }
 
-    private static function clean_date( string $d ): ?string {
+    private static function clean_date( $d ): ?string {
+        if ( ! is_string( $d ) ) { return null; } // data_nascita[]=x non deve dare errore 500
         $d = trim( $d );
         return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $d ) ? $d : null;
     }

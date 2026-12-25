@@ -290,7 +290,7 @@ $card = 'background:#fff;padding:20px;border:1px solid #e2e8ec;border-radius:8px
             <form method="post" style="display:inline">
                 <?php wp_nonce_field( 'gfoss_socio_' . $uid ); ?>
                 <input type="hidden" name="_action" value="delete_all">
-                <button type="submit" class="button" style="border-color:#C0392B;color:#C0392B" onclick="return confirm('ELIMINARE definitivamente <?php echo esc_attr( $u->display_name ); ?> e tutti i suoi dati? Non si può annullare.')">Elimina definitivamente</button>
+                <button type="submit" class="button" style="border-color:#C0392B;color:#C0392B" onclick="return confirm('ELIMINARE definitivamente <?php echo esc_js( $u->display_name ); ?> e tutti i suoi dati? Non si può annullare.')">Elimina definitivamente</button>
             </form>
         <?php endif; ?>
     </div>

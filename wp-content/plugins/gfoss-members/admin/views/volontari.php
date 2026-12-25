@@ -23,7 +23,7 @@ if ( ! empty( $_POST['_action'] ) ) {
 
     if ( $action === 'save' ) {
         $id  = (int) ( $_POST['id'] ?? 0 );
-        $res = $id ? Volontari::update( $id, $_POST ) : Volontari::insert( $_POST );
+        $res = $id ? Volontari::update( $id, wp_unslash( $_POST ) ) : Volontari::insert( wp_unslash( $_POST ) );
         if ( is_wp_error( $res ) ) {
             wp_safe_redirect( add_query_arg( [ 'msg' => 'err', 'err' => rawurlencode( $res->get_error_message() ) ], $back ) ); exit;
         }

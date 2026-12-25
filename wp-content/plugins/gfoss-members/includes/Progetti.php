@@ -263,6 +263,15 @@ class Progetti {
         check_admin_referer( 'gfoss_dona_' . $id );
         $back = get_permalink( $id ) ?: home_url( '/' );
 
+        // Endpoint pubblico: limite di 10 donazioni avviate per IP all'ora, per non
+        // riempire la tabella di righe "pending" generate da un bot.
+        $rl   = 'gfoss_rl_dona_' . md5( Candidatura::client_ip() ?? 'noip' );
+        $hits = (int) get_transient( $rl );
+        if ( $hits >= 10 ) {
+            wp_safe_redirect( add_query_arg( 'dona', 'errore', $back ) ); exit;
+        }
+        set_transient( $rl, $hits + 1, HOUR_IN_SECONDS );
+
         if ( ! self::is_open( $id ) || empty( $_POST['privacy'] ) ) {
             wp_safe_redirect( add_query_arg( 'dona', 'errore', $back ) ); exit;
         }

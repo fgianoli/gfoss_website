@@ -2,7 +2,8 @@
 /**
  * Import soci da CSV (eseguire via wp-cli).
  *
- *   1. Carica il file in:  wp-content/uploads/soci-import.csv
+ *   1. Carica il file in:  wp-content/uploads/soci-import.csv (oppure passa un
+ *      percorso fuori dalla docroot come primo argomento di eval-file)
  *   2. Esegui:
  *      docker compose --profile tools run --rm wpcli eval-file /scripts/import-soci.php
  *
@@ -22,7 +23,9 @@ if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
     fwrite( STDERR, "Eseguire via wp-cli.\n" ); exit( 1 );
 }
 
-$path = WP_CONTENT_DIR . '/uploads/soci-import.csv';
+// Percorso: primo argomento di eval-file, altrimenti il file in uploads.
+$default_path = WP_CONTENT_DIR . '/uploads/soci-import.csv';
+$path         = ! empty( $args[0] ) ? (string) $args[0] : $default_path;
 if ( ! is_file( $path ) ) {
     \WP_CLI::error( "File non trovato: $path — carica il CSV in wp-content/uploads/soci-import.csv" );
 }
@@ -105,3 +108,13 @@ while ( ( $row = fgetcsv( $fh, 0, $sep ) ) !== false ) {
 fclose( $fh );
 
 \WP_CLI::success( "Import completato: $created creati, $updated aggiornati, $quote quote, $skipped scartati." );
+
+// Il CSV contiene dati personali (CF, indirizzi): in uploads è scaricabile da
+// chiunque conosca il nome, quindi lo si rimuove appena importato.
+if ( realpath( $path ) === realpath( $default_path ) ) {
+    if ( @unlink( $path ) ) {
+        \WP_CLI::log( "Rimosso $path (dati personali non più esposti in uploads)." );
+    } else {
+        \WP_CLI::warning( "Elimina a mano $path: contiene dati personali ed è raggiungibile dal web." );
+    }
+}

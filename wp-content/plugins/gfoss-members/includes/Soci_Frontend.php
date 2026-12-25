@@ -397,7 +397,7 @@ class Soci_Frontend {
             }
             if ( current_user_can( 'delete_users' ) ) {
                 echo '<hr style="margin:14px 0"><p class="gf-muted">Eliminazione definitiva (GDPR): rimuove l\'utente e tutti i suoi dati. Irreversibile.</p>';
-                echo '<form method="post" action="' . $action . '" onsubmit="return confirm(\'ELIMINARE definitivamente ' . esc_attr( $u->display_name ) . ' e tutti i suoi dati?\')">' . $nonce . '<input type="hidden" name="action" value="gfoss_soci_delete"><input type="hidden" name="uid" value="' . $uid . '"><button class="gf-btn gf-btn--ghost" style="border-color:#C0392B;color:#C0392B">Elimina definitivamente</button></form>';
+                echo '<form method="post" action="' . $action . '" onsubmit="return confirm(\'ELIMINARE definitivamente ' . esc_js( $u->display_name ) . ' e tutti i suoi dati?\')">' . $nonce . '<input type="hidden" name="action" value="gfoss_soci_delete"><input type="hidden" name="uid" value="' . $uid . '"><button class="gf-btn gf-btn--ghost" style="border-color:#C0392B;color:#C0392B">Elimina definitivamente</button></form>';
             }
             echo '</section>';
         }

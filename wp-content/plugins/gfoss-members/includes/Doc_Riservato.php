@@ -168,8 +168,10 @@ class Doc_Riservato {
             return new \WP_REST_Response( 'not-found', 404 );
         }
         // Solo documenti effettivamente pubblicati: niente bozze/pending (es. bilanci
-        // non ancora deliberati) scaricabili indovinando l'ID.
-        if ( ! in_array( $post->post_status, [ 'publish', 'private' ], true ) ) {
+        // non ancora deliberati) scaricabili indovinando l'ID. Il direttivo, che le
+        // carica, può scaricare anche le bozze (la console mostra il pulsante).
+        if ( ! in_array( $post->post_status, [ 'publish', 'private' ], true )
+             && ! ( current_user_can( Roles::CAP_MANAGE_SOCI ) && in_array( $post->post_status, [ 'draft', 'pending' ], true ) ) ) {
             return new \WP_REST_Response( 'not-found', 404 );
         }
         // File nella cartella protetta (caricati dalla console front-end),

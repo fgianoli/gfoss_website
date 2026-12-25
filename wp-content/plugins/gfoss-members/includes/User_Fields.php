@@ -31,6 +31,41 @@ class User_Fields {
         add_action( 'edit_user_profile',   [ __CLASS__, 'render' ] );
         add_action( 'personal_options_update',  [ __CLASS__, 'save' ] );
         add_action( 'edit_user_profile_update', [ __CLASS__, 'save' ] );
+
+        // Nome e cognome finiscono su ricevute e verifica tessera: il socio non li
+        // cambia da sé, da nessun percorso (profilo WP, area soci, API).
+        add_filter( 'insert_user_meta',         [ __CLASS__, 'keep_locked_names' ], 10, 3 );
+        add_filter( 'wp_pre_insert_user_data',  [ __CLASS__, 'keep_locked_display_name' ], 10, 3 );
+    }
+
+    /** Dati identificativi modificabili solo dal CD (CAP_MANAGE_SOCI). */
+    public const IDENTITY = [ 'gf_codice_fiscale', 'gf_data_nascita', 'gf_comune_nascita' ];
+
+    /**
+     * L'utente corrente sta modificando la propria identità di socio senza
+     * essere CD? Vale per chi ha già un numero socio (dati usati nelle ricevute).
+     */
+    public static function identity_locked( int $uid ): bool {
+        if ( $uid <= 0 || get_current_user_id() !== $uid ) { return false; }
+        if ( current_user_can( Roles::CAP_MANAGE_SOCI ) ) { return false; }
+        return (string) get_user_meta( $uid, 'gf_numero_socio', true ) !== '';
+    }
+
+    /** Filtro insert_user_meta: ripristina nome e cognome se bloccati. */
+    public static function keep_locked_names( array $meta, \WP_User $user, bool $update ): array {
+        if ( ! $update || ! self::identity_locked( (int) $user->ID ) ) { return $meta; }
+        $meta['first_name'] = (string) get_user_meta( $user->ID, 'first_name', true );
+        $meta['last_name']  = (string) get_user_meta( $user->ID, 'last_name', true );
+        return $meta;
+    }
+
+    /** Filtro wp_pre_insert_user_data: ripristina il nome visualizzato se bloccato. */
+    public static function keep_locked_display_name( array $data, bool $update, $user_id ): array {
+        $user_id = (int) $user_id;
+        if ( ! $update || ! self::identity_locked( $user_id ) ) { return $data; }
+        $old = get_userdata( $user_id );
+        if ( $old ) { $data['display_name'] = $old->display_name; }
+        return $data;
     }
 
     public static function render( \WP_User $user ): void {
@@ -42,11 +77,15 @@ class User_Fields {
                 $is_internal = in_array( $key, [ 'gf_data_ammissione', 'gf_numero_socio', 'gf_note_interne' ], true );
                 if ( $is_internal && ! $can_edit_internal ) { continue; }
                 $value = (string) get_user_meta( $user->ID, $key, true );
+                $locked = in_array( $key, self::IDENTITY, true ) && ! $can_edit_internal;
                 ?>
                 <tr>
                     <th><label for="<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></label></th>
                     <td>
-                        <?php if ( $key === 'gf_competenze' || $key === 'gf_note_interne' ) : ?>
+                        <?php if ( $locked ) : ?>
+                            <input type="text" id="<?php echo esc_attr( $key ); ?>" value="<?php echo esc_attr( $value ); ?>" class="regular-text" readonly>
+                            <p class="description"><?php esc_html_e( 'Per correggerlo scrivi alla segreteria.', 'gfoss-members' ); ?></p>
+                        <?php elseif ( $key === 'gf_competenze' || $key === 'gf_note_interne' ) : ?>
                             <textarea id="<?php echo esc_attr( $key ); ?>" name="<?php echo esc_attr( $key ); ?>"
                                       rows="3" class="regular-text"><?php echo esc_textarea( $value ); ?></textarea>
                         <?php elseif ( $key === 'gf_volontario' ) : ?>
@@ -70,6 +109,7 @@ class User_Fields {
         foreach ( self::META as $key => $_label ) {
             $is_internal = in_array( $key, [ 'gf_data_ammissione', 'gf_numero_socio', 'gf_note_interne' ], true );
             if ( $is_internal && ! $can_edit_internal ) { continue; }
+            if ( in_array( $key, self::IDENTITY, true ) && ! $can_edit_internal ) { continue; }
 
             $raw = isset( $_POST[ $key ] ) ? wp_unslash( $_POST[ $key ] ) : '';
 

@@ -152,26 +152,60 @@ class Convocazioni {
             wp_safe_redirect( add_query_arg( 'dlg', 'errore', $back ) ); exit;
         }
 
+        // Deleghe ferme dopo l'inizio dell'assemblea o dopo l'apertura di una sua
+        // votazione (l'elettorato è già stato congelato).
+        if ( ! self::deleghe_aperte( $conv_id ) ) {
+            wp_safe_redirect( add_query_arg( 'dlg', 'chiuse', $back ) ); exit;
+        }
+
+        // Lettura-modifica-scrittura del meta sotto lock: senza, richieste
+        // simultanee superavano il limite di 3 deleghe.
+        global $wpdb;
+        $lock = 'gfoss_deleghe_' . $conv_id;
+        if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) ) ) {
+            wp_safe_redirect( add_query_arg( 'dlg', 'errore', $back ) ); exit;
+        }
+        wp_cache_delete( $conv_id, 'post_meta' );
+        $esito = self::apply_delega( $conv_id, $me, $azione, (int) ( $_POST['delegato'] ?? 0 ) );
+        $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+
+        wp_safe_redirect( add_query_arg( 'dlg', $esito, $back ) ); exit;
+    }
+
+    /** Applica delega o revoca e ritorna l'esito da mostrare (chiave di $notes). */
+    private static function apply_delega( int $conv_id, int $me, string $azione, int $delegato ): string {
         $deleghe = self::deleghe( $conv_id );
 
         if ( $azione === 'revoca' ) {
             unset( $deleghe[ $me ] );
             update_post_meta( $conv_id, '_gfoss_deleghe', $deleghe );
-            wp_safe_redirect( add_query_arg( 'dlg', 'revocata', $back ) ); exit;
+            return 'revocata';
         }
 
-        $delegato = (int) ( $_POST['delegato'] ?? 0 );
-        if ( ! $delegato || $delegato === $me || ! self::in_regola( $delegato ) ) {
-            wp_safe_redirect( add_query_arg( 'dlg', 'invalido', $back ) ); exit;
-        }
+        if ( ! $delegato || $delegato === $me || ! self::in_regola( $delegato ) ) { return 'invalido'; }
+
+        // Niente catene: chi ha delegato non può ricevere deleghe (il voto del suo
+        // delegante sparirebbe), e chi ne ha ricevute non può delegare a sua volta.
+        if ( isset( $deleghe[ $delegato ] ) || self::count_deleghe_for( $conv_id, $me ) > 0 ) { return 'catena'; }
+
         // Vincolo: max 3 deleghe per delegato (art. 11).
         $current = self::count_deleghe_for( $conv_id, $delegato ) - ( ( isset( $deleghe[ $me ] ) && (int) $deleghe[ $me ] === $delegato ) ? 1 : 0 );
-        if ( $current >= self::MAX_DELEGHE ) {
-            wp_safe_redirect( add_query_arg( 'dlg', 'limite', $back ) ); exit;
-        }
+        if ( $current >= self::MAX_DELEGHE ) { return 'limite'; }
+
         $deleghe[ $me ] = $delegato;
         update_post_meta( $conv_id, '_gfoss_deleghe', $deleghe );
-        wp_safe_redirect( add_query_arg( 'dlg', 'ok', $back ) ); exit;
+        return 'ok';
+    }
+
+    /** Vero finché l'assemblea non è iniziata e nessuna sua votazione è stata aperta. */
+    public static function deleghe_aperte( int $conv_id ): bool {
+        $data = (string) get_post_meta( $conv_id, '_gf_cv_data', true );
+        if ( $data !== '' && strtotime( $data ) !== false && str_replace( 'T', ' ', $data ) <= current_time( 'mysql' ) ) { return false; }
+        global $wpdb;
+        $avviate = (int) $wpdb->get_var( $wpdb->prepare(
+            'SELECT COUNT(*) FROM ' . Schema::table_votazioni() . " WHERE convocazione_id = %d AND stato <> 'bozza'", $conv_id
+        ) );
+        return $avviate === 0;
     }
 
     private static function in_regola( int $uid ): bool {
@@ -291,6 +325,8 @@ class Convocazioni {
             'ok' => [ 'ok', 'Delega registrata.' ], 'revocata' => [ 'warn', 'Delega revocata.' ],
             'limite' => [ 'warn', 'Il socio scelto ha già 3 deleghe (massimo statutario).' ],
             'invalido' => [ 'warn', 'Delega non valida.' ], 'errore' => [ 'warn', 'Operazione non riuscita.' ],
+            'catena'   => [ 'warn', 'Delega non ammessa: chi ha delegato non può ricevere deleghe, e chi le ha ricevute non può delegare.' ],
+            'chiuse'   => [ 'warn', 'Le deleghe per questa assemblea sono chiuse.' ],
         ];
         if ( $msg && isset( $notes[ $msg ] ) ) {
             echo '<div class="gf-card gf-card--' . esc_attr( $notes[ $msg ][0] ) . '">' . esc_html( $notes[ $msg ][1] ) . '</div>';

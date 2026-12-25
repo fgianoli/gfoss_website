@@ -43,7 +43,8 @@ class Archivio {
         $base = self::last_paid_year( $uid );
         if ( $base <= 0 ) {
             // Mai pagato: usa l'anno di ammissione come riferimento.
-            $base = (int) substr( (string) get_user_meta( $uid, 'gf_data_ammissione', true ), 0, 4 ) - 1;
+            // Niente "- 1": un socio ammesso ad aprile risultava decaduto da subito.
+            $base = (int) substr( (string) get_user_meta( $uid, 'gf_data_ammissione', true ), 0, 4 );
             if ( $base <= 0 ) { return false; }
         }
         $grace_end = mktime( 23, 59, 59, 3, 31, $base + 1 ); // 31 marzo dell'anno successivo
@@ -67,6 +68,7 @@ class Archivio {
         update_user_meta( $uid, self::META_FLAG, '1' );
         update_user_meta( $uid, self::META_DATE, gmdate( 'Y-m-d' ) );
         $u->set_role( self::ROLE );
+        Gis::suspend_user( $uid );   // niente accesso ai dati GIS da archiviato
     }
 
     public static function reactivate( int $uid ): void {
@@ -79,6 +81,7 @@ class Archivio {
         delete_user_meta( $uid, self::META_FLAG );
         delete_user_meta( $uid, self::META_DATE );
         delete_user_meta( $uid, self::META_ROLES );
+        Gis::resume_user( $uid );    // riattiva solo se di nuovo in regola
     }
 
     /** Eliminazione completa: dati personali, quote, candidature, account. */
@@ -86,6 +89,9 @@ class Archivio {
         global $wpdb;
         $u = get_userdata( $uid );
         if ( ! $u ) { return false; }
+
+        // Prima lo spazio GIS (database, workspace, utente GeoServer), poi i dati WP.
+        Gis::drop_user( $uid );
 
         $wpdb->delete( Schema::table_quote(), [ 'user_id' => $uid ] );
         $wpdb->query( $wpdb->prepare( 'DELETE FROM ' . Schema::table_candidatura() . ' WHERE user_id = %d', $uid ) );

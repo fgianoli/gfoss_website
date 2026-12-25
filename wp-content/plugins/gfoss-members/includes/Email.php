@@ -13,7 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 class Email {
 
     public static function init(): void {
-        add_filter( 'wp_mail_content_type', [ __CLASS__, 'html_content_type' ] );
+        // Nessun filtro globale wp_mail_content_type: ogni invio del plugin passa gia' il suo
+        // header HTML, e il filtro rendeva HTML anche le email di WordPress (reset password).
         add_action( 'admin_post_gfoss_email_settings_save', [ __CLASS__, 'save_settings' ] );
     }
 
@@ -211,6 +212,17 @@ class Email {
               . '</ul>'
               . '<p><a href="' . esc_url( $admin_url ) . '" style="background:#1A6FA0;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Apri nella dashboard</a></p>';
         self::send( self::cd_recipients(), '[GFOSS.it] Nuova candidatura: ' . $cand['nome'] . ' ' . $cand['cognome'], $body );
+    }
+
+    /**
+     * Avviso operativo al Consiglio Direttivo (rimborsi, pagamenti da verificare...).
+     * $lines sono testo semplice: vengono escapati qui.
+     */
+    public static function cd_alert( string $subject, array $lines ): void {
+        $body = '<h2 style="margin-top:0">' . esc_html( $subject ) . '</h2><ul>';
+        foreach ( $lines as $l ) { $body .= '<li>' . esc_html( (string) $l ) . '</li>'; }
+        $body .= '</ul>';
+        self::send( self::cd_recipients(), '[GFOSS.it] ' . $subject, $body );
     }
 
     public static function candidatura_approved_pay_now( array $cand ): void {

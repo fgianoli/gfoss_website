@@ -41,7 +41,12 @@ class Validator {
 
         foreach ( $rules as $field => $rule ) {
             $raw = isset( $input[ $field ] ) ? wp_unslash( $input[ $field ] ) : '';
-            $value = is_string( $raw ) ? trim( $raw ) : $raw;
+            // Un campo inviato come array (email[]=x) mandava in errore 500 is_email()/strlen().
+            if ( ! is_scalar( $raw ) ) {
+                $errors[ $field ] = $rule['label'] . ' non è valido.';
+                continue;
+            }
+            $value = is_string( $raw ) ? trim( $raw ) : (string) $raw;
 
             // required
             if ( ! empty( $rule['required'] ) && ( $value === '' || $value === null ) ) {

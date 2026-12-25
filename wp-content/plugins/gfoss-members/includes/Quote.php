@@ -57,10 +57,25 @@ class Quote {
     /**
      * Crea o aggiorna la quota di un socio per un dato anno.
      * Restituisce l'id riga.
+     *
+     * Su una riga esistente aggiorna solo le chiavi passate in $data: prima i
+     * default (importo standard, metodo, data e riferimento vuoti) sovrascrivevano
+     * i dati di un pagamento già registrato.
      */
     public static function upsert( int $user_id, int $anno, array $data ): int {
         global $wpdb;
         $table = Schema::table_quote();
+
+        $existing_id = (int) $wpdb->get_var( $wpdb->prepare(
+            "SELECT id FROM $table WHERE user_id = %d AND anno = %d",
+            $user_id, $anno
+        ) );
+
+        if ( $existing_id ) {
+            $payload = self::quota_payload( $data );
+            if ( $payload ) { $wpdb->update( $table, $payload, [ 'id' => $existing_id ] ); }
+            return $existing_id;
+        }
 
         $defaults = [
             'importo'         => self::default_amount(),
@@ -70,31 +85,41 @@ class Quote {
             'transaction_ref' => null,
             'note'            => null,
         ];
-        $row = wp_parse_args( $data, $defaults );
-
-        $existing_id = (int) $wpdb->get_var( $wpdb->prepare(
-            "SELECT id FROM $table WHERE user_id = %d AND anno = %d",
-            $user_id, $anno
-        ) );
-
-        $payload = [
-            'user_id'         => $user_id,
-            'anno'            => $anno,
-            'importo'         => (float) $row['importo'],
-            'metodo'          => sanitize_key( $row['metodo'] ),
-            'stato'           => sanitize_key( $row['stato'] ),
-            'data_pagamento'  => $row['data_pagamento'] ?: null,
-            'transaction_ref' => $row['transaction_ref'] ?: null,
-            'note'            => $row['note'] ?: null,
-        ];
-
-        if ( $existing_id ) {
-            $wpdb->update( $table, $payload, [ 'id' => $existing_id ] );
-            return $existing_id;
-        }
+        $payload = [ 'user_id' => $user_id, 'anno' => $anno ]
+            + self::quota_payload( wp_parse_args( $data, $defaults ) );
         $payload['created_by'] = get_current_user_id() ?: null;
-        $wpdb->insert( $table, $payload );
+
+        // Il vincolo uniq_user_anno respinge un secondo insert concorrente: in quel caso si aggiorna.
+        if ( ! $wpdb->insert( $table, $payload ) ) {
+            $id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM $table WHERE user_id = %d AND anno = %d", $user_id, $anno ) );
+            if ( $id ) {
+                $upd = self::quota_payload( $data );
+                if ( $upd ) { $wpdb->update( $table, $upd, [ 'id' => $id ] ); }
+            }
+            return $id;
+        }
         return (int) $wpdb->insert_id;
+    }
+
+    /** Pulisce le sole colonne di quota presenti in $d. */
+    private static function quota_payload( array $d ): array {
+        $out = [];
+        if ( array_key_exists( 'importo', $d ) )         { $out['importo']         = (float) $d['importo']; }
+        if ( array_key_exists( 'metodo', $d ) )          { $out['metodo']          = sanitize_key( (string) $d['metodo'] ); }
+        if ( array_key_exists( 'stato', $d ) )           { $out['stato']           = sanitize_key( (string) $d['stato'] ); }
+        if ( array_key_exists( 'data_pagamento', $d ) )  { $out['data_pagamento']  = $d['data_pagamento'] ?: null; }
+        if ( array_key_exists( 'transaction_ref', $d ) ) { $out['transaction_ref'] = $d['transaction_ref'] ?: null; }
+        if ( array_key_exists( 'note', $d ) )            { $out['note']            = $d['note'] ?: null; }
+        return $out;
+    }
+
+    /**
+     * Crea la riga "pending" dell'anno solo se non c'è ancora nessuna quota.
+     * Usata da chi mostra il link di pagamento: non deve toccare una quota esistente.
+     */
+    public static function ensure_pending( int $user_id, int $anno, string $metodo, string $note ): void {
+        if ( self::get( $user_id, $anno ) ) { return; }
+        self::upsert( $user_id, $anno, [ 'metodo' => $metodo, 'stato' => 'pending', 'note' => $note ] );
     }
 
     public static function mark_paid( int $user_id, int $anno, string $metodo, ?string $transaction_ref = null, ?string $note = null, ?float $amount = null, ?string $data_pagamento = null ): int {
@@ -102,7 +127,7 @@ class Quote {
             'stato'           => 'paid',
             'metodo'          => $metodo,
             'transaction_ref' => $transaction_ref,
-            'data_pagamento'  => $data_pagamento ?: gmdate( 'Y-m-d' ),
+            'data_pagamento'  => $data_pagamento ?: current_time( 'Y-m-d' ),
             'note'            => $note,
         ];
         if ( $amount !== null ) { $data['importo'] = $amount; }

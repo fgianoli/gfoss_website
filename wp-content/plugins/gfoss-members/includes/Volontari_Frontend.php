@@ -39,7 +39,7 @@ class Volontari_Frontend {
         self::guard();
         check_admin_referer( 'gfoss_vol_front' );
         $evento_id = (int) ( $_POST['evento_id'] ?? 0 );
-        $data = $_POST;
+        $data = wp_unslash( $_POST ); // senza unslash "D'Angelo" diventava "D\'Angelo"
         $data['tipo'] = 'occasionale';
         $res = Volontari::insert( $data );
         if ( is_wp_error( $res ) ) {

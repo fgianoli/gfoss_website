@@ -239,8 +239,33 @@ class Schema {
 
         self::install_volontari();
         self::migrate_volontari();
+        self::migrate_secret_votes();
 
         update_option( 'gfoss_members_db_version', GFOSS_MEMBERS_DB_VER, false );
+    }
+
+    /**
+     * Una tantum: porta al giorno gli orari di votanti e schede dei voti segreti
+     * già registrati (prima erano al secondo e permettevano di abbinare scheda e
+     * votante) ed elimina le ricevute di voto rimaste nei transient.
+     */
+    private static function migrate_secret_votes(): void {
+        if ( get_option( 'gfoss_members_mig_secret_votes' ) ) { return; }
+        global $wpdb;
+        $vz = self::table_votazioni();
+        foreach ( [ self::table_votanti(), self::table_voti_assemblea() ] as $t ) {
+            $wpdb->query(
+                "UPDATE $t x JOIN $vz v ON v.id = x.votazione_id
+                 SET x.created_at = DATE(x.created_at)
+                 WHERE v.tipo = 'segreto'"
+            );
+        }
+        $wpdb->query(
+            "DELETE FROM {$wpdb->options}
+             WHERE option_name LIKE '\\_transient\\_gf\\_voto\\_ric\\_%'
+                OR option_name LIKE '\\_transient\\_timeout\\_gf\\_voto\\_ric\\_%'"
+        );
+        update_option( 'gfoss_members_mig_secret_votes', gmdate( 'Y-m-d' ), false );
     }
 
     /**

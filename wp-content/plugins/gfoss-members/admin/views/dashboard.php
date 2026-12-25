@@ -36,6 +36,7 @@ for ( $y = $year; $y > $year - 6; $y-- ) {
 ?>
 <div class="wrap">
     <h1><?php esc_html_e( 'GFOSS.it — Dashboard associazione', 'gfoss-members' ); ?></h1>
+    <?php echo Private_Files::render_box(); // file riservati ancora nella Media Library ?>
     <p class="description">
         <?php printf(
             esc_html__( 'Anno corrente: %1$d · Quota associativa: %2$s €.', 'gfoss-members' ),

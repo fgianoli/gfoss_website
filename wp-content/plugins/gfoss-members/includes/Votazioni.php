@@ -30,6 +30,23 @@ class Votazioni {
         add_action( 'admin_post_gfoss_voto_state',  [ __CLASS__, 'handle_state' ] );
         add_action( 'admin_post_gfoss_voto_cast',   [ __CLASS__, 'handle_cast' ] );
         add_action( 'admin_post_gfoss_voto_pdf',    [ __CLASS__, 'handle_pdf' ] );
+        add_action( 'template_redirect',            [ __CLASS__, 'capture_receipts' ] );
+    }
+
+    /** Ricevute lette dai cookie in questa richiesta: [votazione_id => codice]. */
+    private static array $receipts = [];
+
+    /**
+     * Legge i cookie delle ricevute appena emesse e li cancella subito, prima che
+     * partano gli header: così ogni ricevuta si mostra una sola volta.
+     */
+    public static function capture_receipts(): void {
+        foreach ( $_COOKIE as $name => $value ) {
+            if ( ! preg_match( '/^gf_voto_ric_(\d+)$/', (string) $name, $m ) ) { continue; }
+            $code = preg_replace( '/[^A-Z0-9\-]/', '', strtoupper( (string) $value ) );
+            if ( $code !== '' ) { self::$receipts[ (int) $m[1] ] = $code; }
+            setcookie( $name, '', [ 'expires' => time() - 3600, 'path' => COOKIEPATH ?: '/', 'domain' => COOKIE_DOMAIN ?: '', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax' ] );
+        }
     }
 
     private static function can_manage(): bool {
@@ -269,11 +286,19 @@ class Votazioni {
         global $wpdb;
         $id = (int) ( $_POST['id'] ?? 0 );
         $op = sanitize_key( (string) ( $_POST['op'] ?? '' ) );
+        $vz = self::get( $id );
+
+        // Transizioni ammesse: bozza → aperta → chiusa, ed eliminazione solo in bozza.
+        // Prima "apri" funzionava anche su una votazione chiusa (rifaceva l'elettorato
+        // e riapriva l'urna) ed "elimina" cancellava anche i voti di una votazione chiusa.
+        $allowed = [ 'apri' => 'bozza', 'chiudi' => 'aperta', 'elimina' => 'bozza' ];
+        if ( ! $vz || ! isset( $allowed[ $op ] ) || $vz['stato'] !== $allowed[ $op ] ) { self::back( 'state_no' ); }
+
         if ( $op === 'apri' ) {
             self::open( $id );
         } elseif ( $op === 'chiudi' ) {
             self::close( $id );
-        } elseif ( $op === 'elimina' ) {
+        } else {
             $wpdb->delete( Schema::table_voti_assemblea(), [ 'votazione_id' => $id ] );
             $wpdb->delete( Schema::table_votanti(), [ 'votazione_id' => $id ] );
             $wpdb->delete( Schema::table_votazioni(), [ 'id' => $id ] );
@@ -293,10 +318,15 @@ class Votazioni {
         check_admin_referer( 'gfoss_voto_cast' );
         global $wpdb;
 
+        // Applica prima aperture e chiusure programmate: senza un cron, una votazione
+        // scaduta restava "aperta" finché qualcuno non ricaricava la pagina.
+        self::auto_transition();
+
         $uid = get_current_user_id();
         $vid = (int) ( $_POST['votazione_id'] ?? 0 );
         $vz  = self::get( $vid );
         if ( ! $vz ) { self::back( 'err' ); }
+        if ( ! empty( $vz['chiusura_prog'] ) && $vz['chiusura_prog'] <= current_time( 'mysql' ) ) { self::back( 'voto_no' ); }
         if ( self::vote_block_reason( $vz, $uid ) !== '' ) { self::back( 'voto_no' ); }
 
         $opzioni = self::options( $vz );
@@ -311,26 +341,57 @@ class Votazioni {
             if ( ! $scelte || count( $scelte ) > $max ) { self::back( 'voto_no' ); }
         }
 
+        $seg = $vz['tipo'] === 'segreto';
+        // Voto segreto: orari a granularità di giorno, così votanti e schede non si
+        // possono appaiare incrociando i secondi di registrazione.
+        $day = current_time( 'Y-m-d' ) . ' 00:00:00';
+
         // Turnout prima (UNIQUE contro il doppio voto anche in gara).
-        $ins = $wpdb->query( $wpdb->prepare(
-            'INSERT IGNORE INTO ' . Schema::table_votanti() . ' (votazione_id, user_id) VALUES (%d, %d)', $vid, $uid ) );
+        $ins = $seg
+            ? $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO ' . Schema::table_votanti() . ' (votazione_id, user_id, created_at) VALUES (%d, %d, %s)', $vid, $uid, $day ) )
+            : $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO ' . Schema::table_votanti() . ' (votazione_id, user_id) VALUES (%d, %d)', $vid, $uid ) );
         if ( ! $ins ) { self::back( 'voto_no' ); }
 
         $peso   = self::eligible_weight( $vz, $uid );
         $codice = self::gen_code();
-        $seg    = $vz['tipo'] === 'segreto';
-        $tv     = Schema::table_voti_assemblea();
+        $righe  = $bianca ? [ [ 0, 1 ] ] : array_map( static fn( $o ) => [ (int) $o, 0 ], $scelte );
 
-        if ( $bianca ) {
-            $wpdb->insert( $tv, [ 'votazione_id' => $vid, 'opzione' => 0, 'peso' => $peso, 'bianca' => 1, 'codice' => $codice, 'user_id' => $seg ? null : $uid ] );
-        } else {
-            foreach ( $scelte as $opz ) {
-                $wpdb->insert( $tv, [ 'votazione_id' => $vid, 'opzione' => (int) $opz, 'peso' => $peso, 'bianca' => 0, 'codice' => $codice, 'user_id' => $seg ? null : $uid ] );
+        foreach ( $righe as [ $opz, $bia ] ) {
+            $row = [ 'votazione_id' => $vid, 'opzione' => $opz, 'peso' => $peso, 'bianca' => $bia, 'codice' => $codice, 'user_id' => $seg ? null : $uid ];
+            if ( $seg ) {
+                $row['created_at'] = $day;
+                self::insert_secret_ballot( $row );
+            } else {
+                $wpdb->insert( Schema::table_voti_assemblea(), $row );
             }
         }
-        set_transient( 'gf_voto_ric_' . $uid . '_' . $vid, $codice, 900 );
+
+        // Ricevuta in un cookie del solo browser del votante (15 minuti), non nel
+        // database: prima un transient in wp_options legava il codice allo user_id.
+        setcookie( 'gf_voto_ric_' . $vid, $codice, [
+            'expires'  => time() + 900,
+            'path'     => COOKIEPATH ?: '/',
+            'domain'   => COOKIE_DOMAIN ?: '',
+            'secure'   => is_ssl(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ] );
         do_action( 'gfoss_voto_cast', $vid, $uid, $peso );
         self::back( 'voto_ok' );
+    }
+
+    /**
+     * Inserisce una scheda segreta con id casuale invece che progressivo: con id
+     * consecutivi la k-esima scheda corrispondeva al k-esimo votante registrato.
+     */
+    private static function insert_secret_ballot( array $row ): void {
+        global $wpdb;
+        $suppress = $wpdb->suppress_errors( true );
+        for ( $i = 0; $i < 5; $i++ ) {
+            $row['id'] = random_int( 1, 2 ** 40 );
+            if ( $wpdb->insert( Schema::table_voti_assemblea(), $row ) ) { break; }
+        }
+        $wpdb->suppress_errors( $suppress );
     }
 
     public static function handle_pdf(): void {
@@ -370,7 +431,7 @@ class Votazioni {
         if ( $qr ) { echo '<img src="' . esc_attr( $qr ) . '" alt="QR pagina votazioni" style="width:200px;height:200px">'; }
         echo '<p class="gf-muted" style="word-break:break-all;margin:.4rem 0">' . esc_html( $page_url ) . '</p></div></details>';
 
-        $notes = [ 'voto_ok' => [ 'success', 'Voto registrato. Grazie!' ], 'voto_no' => [ 'warn', 'Non è stato possibile registrare il voto.' ], 'created' => [ 'success', 'Votazione creata (in bozza).' ], 'state' => [ 'success', 'Operazione eseguita.' ], 'err' => [ 'warn', 'Dati non validi.' ], 'edit_no' => [ 'warn', 'Si può modificare solo una votazione in bozza.' ] ];
+        $notes = [ 'voto_ok' => [ 'success', 'Voto registrato. Grazie!' ], 'voto_no' => [ 'warn', 'Non è stato possibile registrare il voto.' ], 'created' => [ 'success', 'Votazione creata (in bozza).' ], 'state' => [ 'success', 'Operazione eseguita.' ], 'err' => [ 'warn', 'Dati non validi.' ], 'edit_no' => [ 'warn', 'Si può modificare solo una votazione in bozza.' ], 'state_no' => [ 'warn', 'Operazione non consentita nello stato attuale della votazione.' ] ];
         if ( isset( $notes[ $msg ] ) ) { echo '<div class="gf-card gf-card--' . esc_attr( $notes[ $msg ][0] ) . '">' . esc_html( $notes[ $msg ][1] ) . '</div>'; }
 
         echo '<script>function gfVoteLimit(cb){var m=parseInt(cb.getAttribute("data-vmax")||"1",10);var b=cb.form.querySelectorAll(\'input[name="opzione[]"]\');var c=0;b.forEach(function(x){if(x.checked)c++;});if(c>m){cb.checked=false;window.alert("Puoi scegliere al massimo "+m+" candidati.");}}'
@@ -381,9 +442,8 @@ class Votazioni {
 
         // Ricevute appena emesse (una per votazione).
         foreach ( $all as $vz ) {
-            $code = get_transient( 'gf_voto_ric_' . $uid . '_' . (int) $vz['id'] );
+            $code = self::$receipts[ (int) $vz['id'] ] ?? '';
             if ( $code ) {
-                delete_transient( 'gf_voto_ric_' . $uid . '_' . (int) $vz['id'] );
                 echo '<div class="gf-card gf-card--success">🧾 La tua <strong>ricevuta</strong> per «' . esc_html( $vz['titolo'] ) . '»: <code style="font-size:1.1em">' . esc_html( $code ) . '</code><br><small>Conservala: la ritrovi nell\'elenco urna quando la votazione sarà chiusa, per verificare che il tuo voto sia stato conteggiato.</small></div>';
             }
         }
@@ -555,7 +615,7 @@ class Votazioni {
                 echo $state_btn( 'apri', 'Apri' );
             }
             if ( $vz['stato'] === 'aperta' ) { echo $state_btn( 'chiudi', 'Chiudi', 'Chiudere la votazione? Non si potrà più votare.' ); }
-            echo $state_btn( 'elimina', 'Elimina', 'Eliminare definitivamente questa votazione e tutti i suoi voti? L\'operazione non è reversibile.' );
+            if ( $vz['stato'] === 'bozza' ) { echo $state_btn( 'elimina', 'Elimina', 'Eliminare definitivamente questa votazione in bozza?' ); }
             echo '</td></tr>';
         }
         echo '</tbody></table></div></section>';

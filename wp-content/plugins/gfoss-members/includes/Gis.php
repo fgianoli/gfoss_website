@@ -13,11 +13,67 @@ class Gis {
 
     const META_ACTIVE  = 'gf_gis_active';
     const META_BASE    = 'gf_gis_base';
-    const META_CREATED = 'gf_gis_created';
+    const META_CREATED   = 'gf_gis_created';
+    const META_SUSPENDED = 'gf_gis_suspended';
 
     public static function init(): void {
         add_action( 'admin_post_gfoss_gis_activate', [ __CLASS__, 'handle_provision' ] );
         add_action( 'admin_post_gfoss_gis_reset',    [ __CLASS__, 'handle_provision' ] );
+        // Quota pagata: l'accesso sospeso torna attivo.
+        add_action( 'gfoss_members_quota_paid', static function ( $quota_id, $user_id ) {
+            self::resume_user( (int) $user_id );
+        }, 20, 2 );
+    }
+
+    // ------------------------------------------------------------------
+    // Revoca e ripristino degli accessi
+    // ------------------------------------------------------------------
+
+    /**
+     * Sospende PostGIS e GeoServer di un socio (dati conservati). Chiamata quando
+     * il socio viene archiviato o risulta decaduto: prima l'accesso restava attivo.
+     */
+    public static function suspend_user( int $uid ): void {
+        if ( ! self::is_active( $uid ) || get_user_meta( $uid, self::META_SUSPENDED, true ) === '1' ) { return; }
+        $base = self::base_for( $uid );
+        if ( Gis_Postgis::is_configured() )   { Gis_Postgis::suspend( $base ); }
+        if ( Gis_Geoserver::is_configured() ) { Gis_Geoserver::suspend( $base ); }
+        update_user_meta( $uid, self::META_SUSPENDED, '1' );
+    }
+
+    /** Riattiva l'accesso sospeso, se il socio è di nuovo in regola. */
+    public static function resume_user( int $uid ): void {
+        if ( get_user_meta( $uid, self::META_SUSPENDED, true ) !== '1' || ! self::eligible( $uid ) ) { return; }
+        $base = self::base_for( $uid );
+        if ( Gis_Postgis::is_configured() )   { Gis_Postgis::resume( $base ); }
+        if ( Gis_Geoserver::is_configured() ) { Gis_Geoserver::resume( $base ); }
+        delete_user_meta( $uid, self::META_SUSPENDED );
+    }
+
+    /** Elimina schema, ruolo, workspace e utente GIS (cancellazione GDPR del socio). */
+    public static function drop_user( int $uid ): void {
+        if ( ! self::is_active( $uid ) ) { return; }
+        $base = self::base_for( $uid );
+        if ( Gis_Geoserver::is_configured() ) { Gis_Geoserver::drop( $base ); }
+        if ( Gis_Postgis::is_configured() )   { Gis_Postgis::drop( $base ); }
+        foreach ( [ self::META_ACTIVE, self::META_BASE, self::META_CREATED, self::META_SUSPENDED ] as $k ) {
+            delete_user_meta( $uid, $k );
+        }
+    }
+
+    /**
+     * Controllo giornaliero (Cron): sospende chi ha l'accesso GIS ma non è più
+     * socio attivo o è decaduto (oltre il 31 marzo senza quota, vedi Archivio).
+     */
+    public static function sweep(): void {
+        if ( ! self::is_configured() ) { return; }
+        $users = get_users( [ 'meta_key' => self::META_ACTIVE, 'meta_value' => '1', 'fields' => [ 'ID' ] ] );
+        foreach ( $users as $u ) {
+            $uid = (int) $u->ID;
+            if ( ! gfoss_members_is_socio( $uid ) || Archivio::is_archived( $uid ) || Archivio::is_lapsed( $uid ) ) {
+                self::suspend_user( $uid );
+            }
+        }
     }
 
     public static function is_configured(): bool {
@@ -34,8 +90,14 @@ class Gis {
         return in_array( Quote::status_for( $uid, (int) gmdate( 'Y' ) ), [ 'paid', 'expiring' ], true );
     }
 
-    /** Nome base (ruolo/schema/workspace) derivato dal numero socio. */
+    /**
+     * Nome base (ruolo/schema/workspace). Una volta creato resta quello salvato:
+     * ricalcolarlo dal numero socio, se l'amministratore lo cambiava, creava un
+     * secondo account e lasciava attivo il vecchio.
+     */
     public static function base_for( int $uid ): string {
+        $saved = (string) get_user_meta( $uid, self::META_BASE, true );
+        if ( $saved !== '' ) { return $saved; }
         $num  = (string) get_user_meta( $uid, 'gf_numero_socio', true );
         $slug = strtolower( (string) preg_replace( '/[^a-z0-9]+/i', '_', $num ) );
         $slug = trim( $slug, '_' );
@@ -76,6 +138,7 @@ class Gis {
         }
 
         update_user_meta( $uid, self::META_ACTIVE, '1' );
+        delete_user_meta( $uid, self::META_SUSPENDED ); // il provisioning riattiva login e utente
         update_user_meta( $uid, self::META_BASE, $base );
         if ( ! get_user_meta( $uid, self::META_CREATED, true ) ) {
             update_user_meta( $uid, self::META_CREATED, current_time( 'Y-m-d' ) );

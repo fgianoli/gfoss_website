@@ -42,20 +42,30 @@ class Cron {
         $eoy   = new \DateTimeImmutable( $year . '-12-31', $tz );
         $days  = (int) $today->diff( $eoy )->format( '%r%a' );
 
-        // Promemoria pre-scadenza (anno corrente)
-        if ( in_array( $days, [ 30, 7 ], true ) ) {
-            self::remind_unpaid( $year, "preEoy_{$year}_{$days}", "renewal_reminder", $days );
+        // Finestre di date invece di giorni esatti: se WP-cron non gira proprio quel
+        // giorno (sito con poco traffico) il sollecito parte al primo giro utile.
+        // Il meta per utente (gfoss_reminder_*) evita i doppi invii.
+        $md = $today->format( 'm-d' );
+
+        // Promemoria pre-scadenza (anno corrente): da 30 a 8 giorni, poi da 7 a 0.
+        if ( $days <= 30 && $days > 7 ) {
+            self::remind_unpaid( $year, "preEoy_{$year}_30", "renewal_reminder", $days );
+        } elseif ( $days <= 7 && $days >= 0 ) {
+            self::remind_unpaid( $year, "preEoy_{$year}_7", "renewal_reminder", $days );
         }
 
-        // Subito dopo Capodanno (anno appena iniziato): primo sollecito sul nuovo anno
-        if ( $today->format( 'm-d' ) === '01-08' ) {
+        // Dopo Capodanno: primo sollecito sul nuovo anno (dall'8 gennaio al 14 marzo).
+        if ( $md >= '01-08' && $md < '03-15' ) {
             self::remind_unpaid( $year, "newYear_{$year}", "renewal_reminder", -7 );
         }
 
         // Marzo: chi ancora non ha pagato la quota dell'anno corrente perde diritto di voto
-        if ( $today->format( 'm-d' ) === '03-15' ) {
+        if ( $md >= '03-15' && $md <= '03-31' ) {
             self::remind_unpaid( $year, "march_{$year}", "renewal_last_call", 0 );
         }
+
+        // Accessi GIS dei soci non più in regola.
+        Gis::sweep();
 
         // Riepilogo settimanale al CD ogni lunedì
         if ( (int) $today->format( 'N' ) === 1 ) {

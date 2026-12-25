@@ -98,10 +98,11 @@ class Mappa_Soci {
 
         ob_start();
         ?>
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+        <?php /* SRI: se il CDN servisse un file alterato il browser lo rifiuta. */ ?>
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
         <div id="gf-mappa-soci" style="height:460px;border-radius:12px;overflow:hidden;border:1px solid #E2E8EC"></div>
         <p class="gf-muted" style="margin-top:.5rem">Compaiono solo i soci che hanno attivato «Localizzami in mappa» nel profilo. La posizione è a livello di città.</p>
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
         <script>
         (function(){
             var pts = <?php echo $json ?: '[]'; ?>;
@@ -113,11 +114,21 @@ class Mappa_Soci {
             var group = [];
             pts.forEach(function(p){
                 var m = L.marker([p.lat, p.lon]).addTo(map);
-                var html = '<strong>' + p.nome + '</strong>';
-                if (p.citta) html += '<br>' + p.citta;
-                if (p.bio)   html += '<br>' + p.bio;
-                if (p.comp)  html += '<br><em>' + p.comp + '</em>';
-                m.bindPopup(html);
+                // Popup costruito con textContent: nome, bio e competenze sono
+                // scritti dai soci e non devono poter iniettare HTML.
+                var box = document.createElement('div');
+                var add = function(tag, text){
+                    if (!text) return;
+                    if (box.childNodes.length) box.appendChild(document.createElement('br'));
+                    var el = document.createElement(tag);
+                    el.textContent = String(text);
+                    box.appendChild(el);
+                };
+                add('strong', p.nome);
+                add('span', p.citta);
+                add('span', p.bio);
+                add('em', p.comp);
+                m.bindPopup(box);
                 group.push([p.lat, p.lon]);
             });
             if (group.length) { map.fitBounds(group, { padding:[30,30], maxZoom:8 }); }

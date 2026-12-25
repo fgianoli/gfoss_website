@@ -163,36 +163,48 @@ class Eventi {
 
         $post = get_post( $event_id );
         $back = wp_get_referer() ?: home_url( '/' );
-        if ( ! $post || $post->post_type !== self::CPT ) {
+        // Solo eventi pubblicati: niente bozze o eventi nel cestino.
+        if ( ! $post || $post->post_type !== self::CPT || $post->post_status !== 'publish' ) {
             wp_safe_redirect( add_query_arg( 'ev', 'errore', $back ) ); exit;
         }
-        // Solo soci in regola.
+        // Solo soci in regola con la quota (prima bastava avere il ruolo di socio).
         $uid = get_current_user_id();
-        if ( ! gfoss_members_is_socio( $uid ) ) {
+        if ( ! gfoss_members_is_socio( $uid )
+            || ! in_array( Quote::status_for( $uid, (int) current_time( 'Y' ) ), [ 'paid', 'expiring' ], true ) ) {
             wp_safe_redirect( add_query_arg( 'ev', 'nonsocio', $back ) ); exit;
         }
 
+        // Iscrizione sotto lock: senza, richieste simultanee superavano il limite di posti.
+        global $wpdb;
+        $lock = 'gfoss_evento_' . $event_id;
+        if ( ! $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 5)', $lock ) ) ) {
+            wp_safe_redirect( add_query_arg( 'ev', 'errore', $back ) ); exit;
+        }
+        wp_cache_delete( $event_id, 'post_meta' );
+        $esito = self::apply_iscrizione( $event_id, $uid, $azione );
+        $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+
+        wp_safe_redirect( add_query_arg( 'ev', $esito, $back ) ); exit;
+    }
+
+    /** Iscrive o cancella il socio e ritorna l'esito da mostrare. */
+    private static function apply_iscrizione( int $event_id, int $uid, string $azione ): string {
         $ids = self::iscritti( $event_id );
         if ( $azione === 'annulla' ) {
-            $ids = array_values( array_diff( $ids, [ $uid ] ) );
-            update_post_meta( $event_id, '_gfoss_iscritti', $ids );
-            wp_safe_redirect( add_query_arg( 'ev', 'annullato', $back ) ); exit;
+            update_post_meta( $event_id, '_gfoss_iscritti', array_values( array_diff( $ids, [ $uid ] ) ) );
+            return 'annullato';
         }
+        if ( in_array( $uid, $ids, true ) ) { return 'iscritto'; }
 
-        // Iscrizione.
         $scad = (string) get_post_meta( $event_id, '_gf_ev_scadenza', true );
-        if ( $scad && strtotime( $scad . ' 23:59:59' ) < time() ) {
-            wp_safe_redirect( add_query_arg( 'ev', 'scaduto', $back ) ); exit;
-        }
+        if ( $scad && $scad . ' 23:59:59' < current_time( 'mysql' ) ) { return 'scaduto'; }
+
         $posti = (int) get_post_meta( $event_id, '_gf_ev_posti', true );
-        if ( $posti > 0 && count( $ids ) >= $posti && ! in_array( $uid, $ids, true ) ) {
-            wp_safe_redirect( add_query_arg( 'ev', 'completo', $back ) ); exit;
-        }
-        if ( ! in_array( $uid, $ids, true ) ) {
-            $ids[] = $uid;
-            update_post_meta( $event_id, '_gfoss_iscritti', $ids );
-        }
-        wp_safe_redirect( add_query_arg( 'ev', 'iscritto', $back ) ); exit;
+        if ( $posti > 0 && count( $ids ) >= $posti ) { return 'completo'; }
+
+        $ids[] = $uid;
+        update_post_meta( $event_id, '_gfoss_iscritti', $ids );
+        return 'iscritto';
     }
 
     public static function shortcode( $atts = [] ): string {

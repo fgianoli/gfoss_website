@@ -74,7 +74,7 @@ class Form {
 
         <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="gf-form" novalidate>
             <input type="hidden" name="action" value="gfoss_iscrizione_submit">
-            <input type="hidden" name="_t" value="<?php echo esc_attr( (string) time() ); ?>">
+            <input type="hidden" name="_t" value="<?php echo esc_attr( Submission::time_token() ); ?>">
             <?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?>
             <div class="gf-hp" aria-hidden="true">
                 <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>

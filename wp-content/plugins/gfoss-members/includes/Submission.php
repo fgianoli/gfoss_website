@@ -29,8 +29,8 @@ class Submission {
             self::fail( $back_url, [ 'Errore di validazione.' ] ); // silenzioso per i bot
         }
 
-        // time-trap
-        $t = (int) ( $_POST['_t'] ?? 0 );
+        // time-trap: il timestamp è firmato, un bot non può inviarne uno vecchio a piacere.
+        $t = self::time_from_token( (string) wp_unslash( $_POST['_t'] ?? '' ) );
         if ( $t === 0 || ( time() - $t ) < 4 ) {
             self::fail( $back_url, [ 'Compila il form più lentamente.' ] );
         }
@@ -93,6 +93,21 @@ class Submission {
         Form::flash_set( [ 'success' => [ 'cand' => $cand ] ] );
         wp_safe_redirect( $back_url );
         exit;
+    }
+
+    /** Timestamp di apertura del form, firmato HMAC: "time.firma". */
+    public static function time_token(): string {
+        $t = (string) time();
+        return $t . '.' . wp_hash( 'gfoss_t|' . $t, 'nonce' );
+    }
+
+    /** Timestamp del token se la firma è valida e ha meno di un giorno, altrimenti 0. */
+    public static function time_from_token( string $token ): int {
+        $parts = explode( '.', $token, 2 );
+        if ( count( $parts ) !== 2 || ! ctype_digit( $parts[0] ) ) { return 0; }
+        if ( ! hash_equals( wp_hash( 'gfoss_t|' . $parts[0], 'nonce' ), $parts[1] ) ) { return 0; }
+        $t = (int) $parts[0];
+        return ( time() - $t ) <= DAY_IN_SECONDS ? $t : 0;
     }
 
     private static function fail( string $back_url, array $messages ): never {

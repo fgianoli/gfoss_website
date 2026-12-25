@@ -132,6 +132,14 @@ class Candidatura {
             [ 'id' => $id ]
         );
         if ( $ok ) {
+            // Pagamento su una candidatura già respinta: il CD deve rimborsare a mano.
+            if ( $row && ( $row['stato'] === self::STATO_REJECTED || $row['cd_decision'] === 'rejected' ) ) {
+                Email::cd_alert( 'Pagamento ricevuto su candidatura respinta', [
+                    'Candidatura #' . $id . ' (' . $row['nome'] . ' ' . $row['cognome'] . ', ' . $row['email'] . ')',
+                    'Importo ' . number_format( $amount, 2, ',', '.' ) . ' € con ' . $method . ', riferimento ' . $txn_ref,
+                    'Valutare il rimborso: la candidatura resta respinta.',
+                ] );
+            }
             self::recompute( $id );
         }
         return $ok;
@@ -149,9 +157,13 @@ class Candidatura {
         $paid = $row['payment_status'] === 'paid';
 
         if ( $cd === 'rejected' ) {
-            self::set_stato( $id, self::STATO_REJECTED );
-            do_action( 'gfoss_members_candidatura_rejected', $row );
-            Email::candidatura_rejected( $row );
+            // Email e hook solo alla transizione: un pagamento tardivo o una nuova
+            // revisione non devono rimandare il rifiuto al candidato.
+            if ( $row['stato'] !== self::STATO_REJECTED ) {
+                self::set_stato( $id, self::STATO_REJECTED );
+                do_action( 'gfoss_members_candidatura_rejected', $row );
+                Email::candidatura_rejected( $row );
+            }
             return;
         }
 
@@ -189,14 +201,32 @@ class Candidatura {
      */
     private static function make_effective( array $cand ): void {
         global $wpdb;
+        $cid = (int) $cand['id'];
+
+        // 0. Presa in carico atomica: due chiamate concorrenti (IPN + approvazione
+        //    CD nello stesso istante) non devono creare due utenti o due quote.
+        $claimed = $wpdb->query( $wpdb->prepare(
+            'UPDATE ' . Schema::table_candidatura() . " SET stato = %s WHERE id = %d AND stato <> %s",
+            self::STATO_EFFECTIVE, $cid, self::STATO_EFFECTIVE
+        ) );
+        if ( ! $claimed ) { return; }
 
         // 1. Crea utente (se non esiste già). user_login = email.
-        $user_id = (int) ( $cand['user_id'] ?: 0 );
+        $user_id     = (int) ( $cand['user_id'] ?: 0 );
+        $preesistente = $user_id > 0;
         if ( ! $user_id ) {
             $existing = get_user_by( 'email', $cand['email'] );
             if ( $existing ) {
-                $user_id = (int) $existing->ID;
-                $existing->set_role( 'gfoss_socio' );
+                $user_id      = (int) $existing->ID;
+                $preesistente = true;
+                // add_role e non set_role: un account esistente (es. amministratore
+                // o membro del CD) non deve perdere i ruoli che già ha.
+                $existing->add_role( 'gfoss_socio' );
+                Email::cd_alert( 'Candidatura collegata a un account già esistente', [
+                    'Candidatura #' . $cid . ' (' . $cand['nome'] . ' ' . $cand['cognome'] . ')',
+                    'Account esistente ' . $existing->user_login . ' (ID ' . $user_id . ') con ruoli ' . implode( ', ', (array) $existing->roles ),
+                    'I dati anagrafici già presenti nel profilo non sono stati sovrascritti.',
+                ] );
             } else {
                 $user_id = wp_insert_user( [
                     'user_login'   => sanitize_user( $cand['email'], true ),
@@ -209,6 +239,8 @@ class Candidatura {
                 ] );
                 if ( is_wp_error( $user_id ) ) {
                     error_log( '[gfoss-members] make_effective: ' . $user_id->get_error_message() );
+                    // Rilascia la presa in carico: la candidatura torna in attesa di essere ripresa.
+                    self::set_stato( $cid, $cand['stato'] );
                     return;
                 }
             }
@@ -228,11 +260,19 @@ class Candidatura {
             'competenze'      => 'gf_competenze',
             'volontario'      => 'gf_volontario',
         ];
+        // Su un account preesistente si riempiono solo i campi vuoti: la candidatura
+        // (modulo pubblico) non può sovrascrivere anagrafica, ammissione o numero socio.
+        $set = static function ( string $key, string $value ) use ( $user_id, $preesistente ): void {
+            if ( $preesistente && (string) get_user_meta( $user_id, $key, true ) !== '' ) { return; }
+            update_user_meta( $user_id, $key, $value );
+        };
         foreach ( $map as $src => $meta ) {
-            update_user_meta( $user_id, $meta, (string) ( $cand[ $src ] ?? '' ) );
+            $set( $meta, (string) ( $cand[ $src ] ?? '' ) );
         }
-        update_user_meta( $user_id, 'gf_data_ammissione', current_time( 'Y-m-d', true ) );
-        update_user_meta( $user_id, 'gf_numero_socio', (string) self::next_numero_socio() );
+        $set( 'gf_data_ammissione', current_time( 'Y-m-d', true ) );
+        if ( ! $preesistente || (string) get_user_meta( $user_id, 'gf_numero_socio', true ) === '' ) {
+            update_user_meta( $user_id, 'gf_numero_socio', self::next_numero_socio() );
+        }
 
         // 3. Registra quota dell'anno corrente.
         $year = (int) gmdate( 'Y' );
@@ -251,14 +291,17 @@ class Candidatura {
                 'stato'         => self::STATO_EFFECTIVE,
                 'effective_at'  => current_time( 'mysql', true ),
             ],
-            [ 'id' => (int) $cand['id'] ]
+            [ 'id' => $cid ]
         );
 
-        // 5. Email di benvenuto + reset-password link standard di WP.
-        Email::candidatura_welcome( $user_id, self::get( (int) $cand['id'] ) );
-        wp_new_user_notification( $user_id, null, 'user' );
+        // 5. Email di benvenuto + reset-password link standard di WP
+        //    (il link di reset solo per gli account appena creati).
+        Email::candidatura_welcome( $user_id, self::get( $cid ) );
+        if ( ! $preesistente ) {
+            wp_new_user_notification( $user_id, null, 'user' );
+        }
 
-        do_action( 'gfoss_members_candidatura_effective', $user_id, self::get( (int) $cand['id'] ) );
+        do_action( 'gfoss_members_candidatura_effective', $user_id, self::get( $cid ) );
     }
 
     /**
@@ -266,15 +309,24 @@ class Candidatura {
      * progressivo a 5 cifre che riparte ogni anno. Generato all'approvazione.
      */
     public static function next_numero_socio(): string {
+        global $wpdb;
         $year = (int) gmdate( 'Y' );
         $opt  = 'gfoss_numero_socio_seq_' . $year;
-        $seq  = (int) get_option( $opt, 0 );
+        // Lock MySQL: due ammissioni simultanee non devono leggere lo stesso contatore.
+        $lock   = 'gfoss_numero_socio';
+        $locked = (bool) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 10)', $lock ) );
+        wp_cache_delete( $opt, 'options' );
+        wp_cache_delete( 'notoptions', 'options' );
+        $seq = (int) get_option( $opt, 0 );
         // Salta eventuali numeri già assegnati (robusto anche se il contatore è disallineato).
         do {
             $seq++;
             $num = sprintf( '%d-%05d', $year, $seq );
         } while ( self::numero_in_use( $num ) );
         update_option( $opt, $seq, false );
+        if ( $locked ) {
+            $wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+        }
         return $num;
     }
 
@@ -293,11 +345,26 @@ class Candidatura {
         return bin2hex( random_bytes( 16 ) );
     }
 
+    /**
+     * IP del client. Il sito gira dietro un reverse proxy (container Docker): in
+     * quel caso REMOTE_ADDR è l'IP privato del proxy e quello reale sta in
+     * X-Forwarded-For. L'header è considerato solo se la richiesta arriva da un
+     * indirizzo privato (cioè dal proxy), e si prende l'ultimo IP pubblico della
+     * catena, l'unico scritto dal nostro proxy e non falsificabile dal client.
+     */
     public static function client_ip(): ?string {
-        if ( ! empty( $_SERVER['REMOTE_ADDR'] ) ) {
-            return preg_replace( '/[^0-9a-fA-F:.]/', '', (string) $_SERVER['REMOTE_ADDR'] );
+        $remote = filter_var( (string) ( $_SERVER['REMOTE_ADDR'] ?? '' ), FILTER_VALIDATE_IP );
+        if ( ! $remote ) { return null; }
+        $is_public = static fn( string $ip ): bool =>
+            (bool) filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE );
+        if ( $is_public( $remote ) || empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+            return $remote;
         }
-        return null;
+        $chain = array_reverse( array_map( 'trim', explode( ',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) );
+        foreach ( $chain as $ip ) {
+            if ( $is_public( $ip ) ) { return $ip; }
+        }
+        return $remote;
     }
 
     /** Costruisce l'URL del bottone PayPal hosted con custom field per IPN. */

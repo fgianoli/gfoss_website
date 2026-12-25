@@ -134,6 +134,10 @@ class Trasparenza {
             <input type="number" name="gf_file" id="gf_file_id" value="<?php echo esc_attr( (string) $att_id ); ?>" placeholder="ID allegato" style="width:140px">
             <button type="button" class="button" id="gfoss-pubbdoc-pick">Scegli dalla Media Library</button>
             <br><small><a id="gfoss-pubbdoc-filename" href="<?php echo esc_url( $att ?: '#' ); ?>" target="_blank" style="<?php echo $att ? '' : 'display:none'; ?>"><?php echo esc_html( $att ? basename( $att ) : '' ); ?></a></small>
+            <?php if ( ! $att_id && Private_Files::url( $post->ID ) ) : ?>
+                <br><small>File protetto: <a href="<?php echo esc_url( Private_Files::url( $post->ID ) ); ?>"><?php echo esc_html( Private_Files::name( $post->ID ) ); ?></a></small>
+            <?php endif; ?>
+            <br><small class="description">Verbali del direttivo e bilanci preventivi vengono spostati in automatico nella cartella protetta al salvataggio.</small>
         </p>
         <script>
         (function(){
@@ -192,8 +196,8 @@ class Trasparenza {
             echo esc_html( (string) ( (int) get_post_meta( $post_id, '_gf_anno', true ) ?: '—' ) );
         }
         if ( $col === 'gf_file' ) {
-            $id = (int) get_post_meta( $post_id, '_gf_file', true );
-            echo $id ? '<a href="' . esc_url( wp_get_attachment_url( $id ) ) . '" target="_blank">apri</a>' : '—';
+            $url = Private_Files::url( $post_id );
+            echo $url ? '<a href="' . esc_url( $url ) . '" target="_blank">apri</a>' : '—';
         }
     }
 
@@ -303,13 +307,15 @@ class Trasparenza {
         echo '</section>';
     }
 
-    /** Link a un file allegato (pubblico). $raw=true se $label è già escaped. */
+    /**
+     * Link al file del documento: URL pubblico per i documenti pubblici, download
+     * protetto per quelli riservati (Private_Files). $raw=true se $label è già escaped.
+     */
     private static function link( ?\WP_Post $doc, string $label, bool $raw = false ): string {
         if ( ! $doc ) {
             return '<span class="gf-muted">' . ( $raw ? $label : esc_html( $label ) ) . ' n.d.</span>';
         }
-        $att_id = (int) get_post_meta( $doc->ID, '_gf_file', true );
-        $url    = $att_id ? wp_get_attachment_url( $att_id ) : '';
+        $url    = Private_Files::url( $doc->ID );
         $text   = $raw ? $label : esc_html( $label );
         if ( ! $url ) {
             return '<span class="gf-muted">' . $text . ' n.d.</span>';

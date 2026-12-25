@@ -301,14 +301,19 @@ class Area_Personale {
                         <input type="hidden" name="action" value="gfoss_update_profile">
                         <?php wp_nonce_field( 'gfoss_profile_' . $user->ID ); ?>
 
+                        <?php // Nome e cognome di un socio iscritto li corregge solo la segreteria (ricevute). ?>
+                        <?php $name_locked = User_Fields::identity_locked( (int) $user->ID ); ?>
                         <div class="gf-grid">
                             <label class="gf-field">
                                 <span class="gf-field__lbl">Nome</span>
-                                <input type="text" name="first_name" value="<?php echo esc_attr( $user->first_name ); ?>">
+                                <input type="text" name="first_name" value="<?php echo esc_attr( $user->first_name ); ?>"<?php echo $name_locked ? ' readonly' : ''; ?>>
                             </label>
                             <label class="gf-field">
                                 <span class="gf-field__lbl">Cognome</span>
-                                <input type="text" name="last_name" value="<?php echo esc_attr( $user->last_name ); ?>">
+                                <input type="text" name="last_name" value="<?php echo esc_attr( $user->last_name ); ?>"<?php echo $name_locked ? ' readonly' : ''; ?>>
+                                <?php if ( $name_locked ) : ?>
+                                    <small class="gf-muted">Per correggere nome o cognome scrivi a <a href="mailto:info@gfoss.it">info@gfoss.it</a>.</small>
+                                <?php endif; ?>
                             </label>
                             <label class="gf-field">
                                 <span class="gf-field__lbl">Email</span>

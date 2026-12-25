@@ -29,7 +29,8 @@ class Profile_Update {
         // First/last name + display name
         $first = sanitize_text_field( wp_unslash( $_POST['first_name'] ?? '' ) );
         $last  = sanitize_text_field( wp_unslash( $_POST['last_name']  ?? '' ) );
-        if ( $first !== '' || $last !== '' ) {
+        // Bloccati per i soci iscritti (vedi User_Fields::identity_locked).
+        if ( ( $first !== '' || $last !== '' ) && ! User_Fields::identity_locked( $user_id ) ) {
             wp_update_user( [
                 'ID'           => $user_id,
                 'first_name'   => $first,

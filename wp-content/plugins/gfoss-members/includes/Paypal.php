@@ -53,11 +53,12 @@ class Paypal {
             self::log( 'IPN ignored: wrong currency', $data );
             return new \WP_REST_Response( 'ignored', 200 );
         }
-        if ( $status !== 'Completed' ) {
+        $is_reversal = in_array( $status, [ 'Refunded', 'Reversed', 'Canceled_Reversal' ], true );
+        if ( $status !== 'Completed' && ! $is_reversal ) {
             self::log( "IPN ignored: status=$status", $data );
             return new \WP_REST_Response( 'ignored', 200 );
         }
-        if ( $txn_id === '' || $custom === '' ) {
+        if ( $txn_id === '' || ( $custom === '' && ! $is_reversal ) ) {
             return new \WP_REST_Response( 'missing-fields', 400 );
         }
 
@@ -76,6 +77,17 @@ class Paypal {
             return new \WP_REST_Response( 'ignored', 200 );
         }
 
+        // Idempotenza: ignora replay dello stesso txn_id. Il segno si scrive solo
+        // dopo un esito positivo, così un tentativo fallito può essere ripetuto da PayPal.
+        if ( get_transient( 'gfoss_ipn_' . $txn_id ) ) { return new \WP_REST_Response( 'dup', 200 ); }
+
+        // Rimborsi e storni: la quota (o donazione) pagata con parent_txn_id torna "refunded".
+        if ( $is_reversal ) {
+            $resp = self::handle_reversal( $status, (string) ( $data['parent_txn_id'] ?? '' ), $amount, $data );
+            set_transient( 'gfoss_ipn_' . $txn_id, 1, MONTH_IN_SECONDS );
+            return $resp;
+        }
+
         // Anti-frode importo: per le QUOTE deve coprire almeno la quota attesa
         // (il flusso /donate consente di modificare l'importo). Le DONAZIONI sono
         // invece a importo libero (custom = dona_…), basta che sia > 0.
@@ -92,11 +104,13 @@ class Paypal {
             }
         }
 
-        // Idempotenza: ignora replay dello stesso txn_id.
-        $seen = get_transient( 'gfoss_ipn_' . $txn_id );
-        if ( $seen ) { return new \WP_REST_Response( 'dup', 200 ); }
-        set_transient( 'gfoss_ipn_' . $txn_id, 1, MONTH_IN_SECONDS );
+        $resp = self::dispatch( $custom, $amount, $txn_id, $data );
+        if ( $resp->get_data() === 'ok' ) { set_transient( 'gfoss_ipn_' . $txn_id, 1, MONTH_IN_SECONDS ); }
+        return $resp;
+    }
 
+    /** Smista un pagamento completato secondo il campo custom. */
+    private static function dispatch( string $custom, float $amount, string $txn_id, array $data ): \WP_REST_Response {
         // custom = "cand_<token>" → candidatura
         if ( str_starts_with( $custom, 'cand_' ) ) {
             $token = substr( $custom, 5 );
@@ -117,7 +131,8 @@ class Paypal {
                 $user_id = (int) $parts[1];
                 $year    = (int) $parts[2];
                 if ( $user_id && $year ) {
-                    Quote::mark_paid( $user_id, $year, 'paypal', $txn_id, 'IPN PayPal' );
+                    // Importo effettivo: il socio può aver versato più della quota standard.
+                    Quote::mark_paid( $user_id, $year, 'paypal', $txn_id, 'IPN PayPal', round( $amount, 2 ) );
                     // Solo per i rinnovi (non i nuovi iscritti) assegniamo subito il numero ricevuta.
                     Quote::assign_ricevuta_if_missing( $user_id, $year );
                     self::log( 'IPN: renewal paid', [ 'user' => $user_id, 'year' => $year ] );
@@ -141,6 +156,45 @@ class Paypal {
 
         self::log( 'IPN: unknown custom', $data );
         return new \WP_REST_Response( 'unknown', 200 );
+    }
+
+    /**
+     * Rimborso o storno di un pagamento già registrato.
+     *
+     * Refunded/Reversed: quota o donazione con transaction_ref = parent_txn_id
+     * passa a "refunded" (la tessera non risulta più in regola). Canceled_Reversal
+     * (storno annullato) non cambia nulla in automatico. In ogni caso il CD riceve
+     * un avviso, perché anche la contabilità va sistemata a mano.
+     */
+    private static function handle_reversal( string $status, string $parent, float $amount, array $data ): \WP_REST_Response {
+        global $wpdb;
+        $where = 'nessun pagamento collegato trovato';
+
+        if ( $parent !== '' && $status !== 'Canceled_Reversal' ) {
+            $t_quote = Schema::table_quote();
+            $quota   = $wpdb->get_row( $wpdb->prepare( "SELECT id, user_id, anno FROM $t_quote WHERE transaction_ref = %s", $parent ), ARRAY_A );
+            if ( $quota ) {
+                $wpdb->update( $t_quote, [ 'stato' => 'refunded' ], [ 'id' => (int) $quota['id'] ] );
+                $u     = get_userdata( (int) $quota['user_id'] );
+                $where = sprintf( 'quota %d di %s segnata come rimborsata', (int) $quota['anno'], $u ? $u->display_name : '#' . (int) $quota['user_id'] );
+            } else {
+                $t_don = Schema::table_donazioni();
+                $don   = $wpdb->get_row( $wpdb->prepare( "SELECT id FROM $t_don WHERE transaction_ref = %s", $parent ), ARRAY_A );
+                if ( $don ) {
+                    $wpdb->update( $t_don, [ 'stato' => 'refunded' ], [ 'id' => (int) $don['id'] ] );
+                    $where = 'donazione #' . (int) $don['id'] . ' segnata come rimborsata';
+                }
+            }
+        }
+
+        self::log( "IPN $status: $where", $data );
+        Email::cd_alert( 'PayPal: ' . $status, [
+            'Transazione originale: ' . ( $parent ?: 'non indicata' ),
+            'Importo: ' . number_format_i18n( $amount, 2 ) . ' €',
+            'Esito: ' . $where,
+            'Sistemare a mano il movimento in contabilità.',
+        ] );
+        return new \WP_REST_Response( 'ok', 200 );
     }
 
     /** Re-POSTa il messaggio a PayPal per validarlo. */
