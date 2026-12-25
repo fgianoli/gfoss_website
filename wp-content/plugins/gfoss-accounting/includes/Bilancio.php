@@ -21,6 +21,7 @@ class Bilancio {
         'rimborso_volontario' => 'A',
         'assicurazione'       => 'A',
         'raccolta_fondi'      => 'C',
+        'raccolta_fondi_qgis' => 'C',
         'commissioni_bancarie'=> 'D',
         'hosting_servizi'     => 'E',
         'commercialista'      => 'E',

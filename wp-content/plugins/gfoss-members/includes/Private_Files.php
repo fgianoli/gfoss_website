@@ -73,7 +73,7 @@ class Private_Files {
         $uid = get_current_user_id();
         switch ( $p->post_type ) {
             case Doc_Riservato::CPT:
-                return Doc_Riservato::can_download();
+                return Doc_Riservato::can_read( $p );   // soci, oppure gruppo/PSC QGIS Italia
             case Materiali::CPT:
                 return $uid > 0 && gfoss_members_is_socio( $uid );
             case Trasparenza::CPT:

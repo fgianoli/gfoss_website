@@ -331,3 +331,10 @@ details[open] summary { margin-bottom: .5rem; }
     .gf-docrow__dl::before { content: "⬇"; font-size: 1rem; }
     .gf-docs__bar .gf-docman__search { flex-basis: 100%; }
 }
+
+/* --- QGIS Italia ----------------------------------------------------------- */
+/* Verde QGIS per distinguere i contenuti del gruppo nelle liste comuni. */
+.gf-badge--qgis { background: #E3F1D8; color: #3E7B1F; vertical-align: middle; }
+.gf-cf__ambito  { margin: 0 0 1rem; color: #4A5C6A; }
+.gf-qgis-psc    { list-style: none; padding: 0; margin: 0 0 1.5rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .6rem; }
+.gf-qgis-psc li { background: #F4F8F1; border: 1px solid #D5E6C8; border-radius: 10px; padding: .7rem .9rem; }

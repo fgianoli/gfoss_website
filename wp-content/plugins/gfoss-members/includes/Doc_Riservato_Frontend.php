@@ -24,8 +24,33 @@ class Doc_Riservato_Frontend {
         add_action( 'admin_post_gfoss_doc_delete', [ __CLASS__, 'handle_delete' ] );
     }
 
-    private static function can(): bool {
-        return is_user_logged_in() && current_user_can( Roles::CAP_MANAGE_SOCI );
+    /**
+     * Può usare la console? Con $qgis la console è quella dei documenti di QGIS
+     * Italia (attributo ambito="qgis"), gestita dal PSC.
+     */
+    private static function can( bool $qgis = false ): bool {
+        if ( ! is_user_logged_in() ) { return false; }
+        return $qgis ? Qgis::can_manage() : current_user_can( Roles::CAP_MANAGE_SOCI );
+    }
+
+    /** Ambito della console dal form ('qgis' o ''). */
+    private static function posted_scope(): bool {
+        return sanitize_key( (string) ( $_POST['scope'] ?? '' ) ) === Qgis::AMBITO;
+    }
+
+    /**
+     * Può modificare o eliminare questo documento? La segreteria tutti, il PSC
+     * solo quelli di QGIS Italia (mai i documenti dei soci GFOSS).
+     */
+    private static function can_edit_doc( \WP_Post $p ): bool {
+        if ( $p->post_type !== Doc_Riservato::CPT ) { return false; }
+        if ( current_user_can( Roles::CAP_MANAGE_SOCI ) ) { return true; }
+        return Qgis::can_manage() && Doc_Riservato::ambito( $p->ID ) !== '';
+    }
+
+    /** Livello scelto nel form della console QGIS ('qgis' o 'qgis_psc'). */
+    private static function posted_level(): string {
+        return sanitize_key( (string) ( $_POST['livello'] ?? '' ) ) === 'qgis_psc' ? 'qgis_psc' : 'qgis';
     }
 
     /** Cartella protetta (creata al volo con .htaccess + index.php). */
@@ -100,9 +125,11 @@ class Doc_Riservato_Frontend {
     }
 
     public static function handle_save(): void {
-        if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
         // Invio oltre post_max_size: PHP svuota $_POST/$_FILES (e il nonce con loro).
+        // Il controllo viene prima dei permessi perché senza $_POST non si sa la console.
         if ( empty( $_POST ) && (int) ( $_SERVER['CONTENT_LENGTH'] ?? 0 ) > 0 ) { self::back( 'toobig' ); }
+        $qgis = self::posted_scope();
+        if ( ! self::can( $qgis ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_doc_fe' );
 
         $id     = (int) ( $_POST['doc_id'] ?? 0 );
@@ -115,7 +142,7 @@ class Doc_Riservato_Frontend {
         // Modifica di un documento esistente (al massimo un file, che sostituisce il precedente)
         if ( $id ) {
             $post = get_post( $id );
-            if ( ! $post || $post->post_type !== Doc_Riservato::CPT ) { self::back( 'err' ); }
+            if ( ! $post || ! self::can_edit_doc( $post ) ) { self::back( 'err' ); }
             if ( $title === '' ) { self::back( 'notitle', [ 'doc_edit' => $id ] ); }
             if ( $files ) {
                 $st = self::store_upload( $files[0] );
@@ -126,6 +153,7 @@ class Doc_Riservato_Frontend {
             }
             wp_update_post( [ 'ID' => $id, 'post_title' => $title, 'post_content' => $desc, 'post_status' => $status ] );
             update_post_meta( $id, '_gfoss_doc_cat', $cat );
+            if ( $qgis ) { update_post_meta( $id, Doc_Riservato::META_AMBITO, self::posted_level() ); }
             self::back( 'updated' );
         }
 
@@ -146,17 +174,18 @@ class Doc_Riservato_Frontend {
             update_post_meta( $pid, '_gfoss_doc_path', $st[0] );
             update_post_meta( $pid, '_gfoss_doc_name', $st[1] );
             update_post_meta( $pid, '_gfoss_doc_cat',  $cat );
+            update_post_meta( $pid, Doc_Riservato::META_AMBITO, $qgis ? self::posted_level() : '' );
             $ok++;
         }
         self::back( $ok ? 'saved' : 'badfile', [ 'n' => $ok, 'bad' => $bad ] );
     }
 
     public static function handle_delete(): void {
-        if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
+        if ( ! self::can( self::posted_scope() ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_doc_fe' );
         $id   = (int) ( $_POST['doc_id'] ?? 0 );
         $post = get_post( $id );
-        if ( $post && $post->post_type === Doc_Riservato::CPT ) {
+        if ( $post && self::can_edit_doc( $post ) ) {
             self::delete_private_file( $id );
             wp_delete_post( $id, true );
         }
@@ -200,16 +229,20 @@ class Doc_Riservato_Frontend {
         return [ $ext !== '' ? strtoupper( $ext ) : '—', $map[ $ext ] ?? 'zip' ];
     }
 
-    public static function render(): string {
-        if ( ! self::can() ) {
-            return '<div class="gf-card gf-card--warn">Sezione riservata al Consiglio Direttivo.</div>';
+    public static function render( $atts = [] ): string {
+        $atts = shortcode_atts( [ 'ambito' => '' ], (array) $atts, 'gfoss_gestione_documenti' );
+        $qgis = $atts['ambito'] === Qgis::AMBITO;
+        if ( ! self::can( $qgis ) ) {
+            return '<div class="gf-card gf-card--warn">' . ( $qgis ? 'Sezione riservata al PSC di QGIS Italia.' : 'Sezione riservata al Consiglio Direttivo.' ) . '</div>';
         }
+        // Campi nascosti che dicono agli handler quale console ha inviato il form.
+        $scope_field = '<input type="hidden" name="scope" value="' . ( $qgis ? Qgis::AMBITO : '' ) . '">';
         $action = esc_url( admin_url( 'admin-post.php' ) );
         $nonce  = wp_nonce_field( 'gfoss_doc_fe', '_wpnonce', true, false );
         $msg    = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
         $edit   = (int) ( $_GET['doc_edit'] ?? 0 );
         $ed     = $edit ? get_post( $edit ) : null;
-        if ( $ed && $ed->post_type !== Doc_Riservato::CPT ) { $ed = null; }
+        if ( $ed && ( ! self::can_edit_doc( $ed ) || ( Doc_Riservato::ambito( $ed->ID ) !== '' ) !== $qgis ) ) { $ed = null; }
         $max    = size_format( wp_max_upload_size() );
 
         $docs = get_posts( [
@@ -219,6 +252,8 @@ class Doc_Riservato_Frontend {
             'orderby'        => 'date',
             'order'          => 'DESC',
         ] );
+        // Ogni console vede i suoi documenti: QGIS Italia da una parte, soci GFOSS dall'altra.
+        $docs = array_values( array_filter( $docs, static fn( $d ) => ( Doc_Riservato::ambito( $d->ID ) !== '' ) === $qgis ) );
         $by_cat = [];
         foreach ( $docs as $d ) {
             $c = (string) get_post_meta( $d->ID, '_gfoss_doc_cat', true );
@@ -226,14 +261,17 @@ class Doc_Riservato_Frontend {
         }
         ksort( $by_cat );
         $published = count( array_filter( $docs, static fn( $d ) => $d->post_status !== 'draft' ) );
-        $area_pg   = (int) get_option( 'gfoss_page_documenti_soci' );
+        $area_url  = $qgis ? Qgis::page_url( 'area' ) : ( ( $pg = (int) get_option( 'gfoss_page_documenti_soci' ) ) ? (string) get_permalink( $pg ) : '' );
 
         ob_start();
         echo '<div class="gf-area gf-docman">';
-        echo '<header class="gf-area__head"><div><p class="gf-area__eyebrow">Consiglio Direttivo</p><h1 class="gf-area__title">Documenti riservati ai soci</h1>'
-           . '<p class="gf-area__sub">Modulistica, verbali e materiali visibili solo ai soci in regola con la quota.</p></div>';
-        if ( $area_pg ) {
-            echo '<a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( get_permalink( $area_pg ) ) . '" target="_blank" rel="noopener">Vedi come la vedono i soci ↗</a>';
+        echo $qgis
+            ? '<header class="gf-area__head"><div><p class="gf-area__eyebrow">QGIS Italia · PSC</p><h1 class="gf-area__title">Documenti di QGIS Italia</h1>'
+              . '<p class="gf-area__sub">Visibili ai membri del gruppo in regola con la quota, oppure al solo PSC.</p></div>'
+            : '<header class="gf-area__head"><div><p class="gf-area__eyebrow">Consiglio Direttivo</p><h1 class="gf-area__title">Documenti riservati ai soci</h1>'
+              . '<p class="gf-area__sub">Modulistica, verbali e materiali visibili solo ai soci in regola con la quota.</p></div>';
+        if ( $area_url !== '' ) {
+            echo '<a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( $area_url ) . '" target="_blank" rel="noopener">' . ( $qgis ? 'Vedi l\'area del gruppo ↗' : 'Vedi come la vedono i soci ↗' ) . '</a>';
         }
         echo '</header>';
 
@@ -267,7 +305,7 @@ class Doc_Riservato_Frontend {
         echo '<header class="gf-area__card-head"><h2>' . ( $ed ? '✏️ Modifica «' . esc_html( $ed->post_title ) . '»' : '⬆️ Carica nuovi documenti' ) . '</h2>';
         if ( $ed ) { echo '<a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( remove_query_arg( [ 'doc_edit', 'msg' ] ) ) . '">Annulla</a>'; }
         echo '</header>';
-        echo '<form method="post" action="' . $action . '" class="gf-form" enctype="multipart/form-data">' . $nonce . '<input type="hidden" name="action" value="gfoss_doc_save">';
+        echo '<form method="post" action="' . $action . '" class="gf-form" enctype="multipart/form-data">' . $nonce . $scope_field . '<input type="hidden" name="action" value="gfoss_doc_save">';
         if ( $ed ) { echo '<input type="hidden" name="doc_id" value="' . (int) $ed->ID . '">'; }
 
         $cur_name = $ed ? (string) get_post_meta( $ed->ID, '_gfoss_doc_name', true ) : '';
@@ -287,6 +325,13 @@ class Doc_Riservato_Frontend {
         foreach ( array_keys( $by_cat ) as $c ) { echo '<option value="' . esc_attr( $c ) . '">'; }
         echo '</datalist>';
         echo '<label class="gf-field gf-col-2"><span class="gf-field__lbl">Descrizione <small class="gf-muted">(facoltativa, la vedono i soci sotto il titolo)</small></span><textarea name="descrizione" rows="2">' . ( $ed ? esc_textarea( $ed->post_content ) : '' ) . '</textarea></label>';
+        if ( $qgis ) {
+            $psc_only = $ed && Doc_Riservato::ambito( $ed->ID ) === 'qgis_psc';
+            echo '<div class="gf-field gf-col-2"><span class="gf-field__lbl">Chi lo vede</span><div class="gf-seg" role="radiogroup" aria-label="Chi lo vede">'
+               . '<label><input type="radio" name="livello" value="qgis"' . checked( ! $psc_only, true, false ) . '><span>👥 Tutto il gruppo</span></label>'
+               . '<label><input type="radio" name="livello" value="qgis_psc"' . checked( $psc_only, true, false ) . '><span>🔐 Solo PSC</span></label>'
+               . '</div></div>';
+        }
         echo '</div>';
 
         echo '<div class="gf-docman__foot">';
@@ -322,10 +367,11 @@ class Doc_Riservato_Frontend {
                     echo '<div class="gf-docrow__main"><strong>' . esc_html( $d->post_title ) . '</strong>'
                        . '<small>' . ( $fname !== '' ? esc_html( $fname ) : '<em>nessun file allegato</em>' ) . ( $size ? ' · ' . esc_html( $size ) : '' ) . ' · ' . esc_html( get_the_date( 'd/m/Y', $d ) ) . '</small></div>';
                     echo '<span class="chip ' . ( $is_draft ? 'chip--warn">Bozza' : 'chip--ok">Pubblicato' ) . '</span>';
+                    if ( $qgis && Doc_Riservato::ambito( $d->ID ) === 'qgis_psc' ) { echo '<span class="chip chip--warn">Solo PSC</span>'; }
                     echo '<div class="gf-docrow__act">';
                     if ( $fname !== '' ) { echo '<a class="gf-iconbtn" href="' . esc_url( $dl ) . '" title="Scarica" aria-label="Scarica">⬇</a>'; }
                     echo '<a class="gf-iconbtn" href="' . esc_url( add_query_arg( 'doc_edit', $d->ID, remove_query_arg( 'msg' ) ) ) . '#gf-doc-form" title="Modifica" aria-label="Modifica">✎</a>';
-                    echo '<form method="post" action="' . $action . '" onsubmit="return confirm(\'Eliminare definitivamente «' . esc_js( $d->post_title ) . '» e il suo file?\')">' . $nonce . '<input type="hidden" name="action" value="gfoss_doc_delete"><input type="hidden" name="doc_id" value="' . (int) $d->ID . '"><button class="gf-iconbtn gf-iconbtn--danger" title="Elimina" aria-label="Elimina">🗑</button></form>';
+                    echo '<form method="post" action="' . $action . '" onsubmit="return confirm(\'Eliminare definitivamente «' . esc_js( $d->post_title ) . '» e il suo file?\')">' . $nonce . $scope_field . '<input type="hidden" name="action" value="gfoss_doc_delete"><input type="hidden" name="doc_id" value="' . (int) $d->ID . '"><button class="gf-iconbtn gf-iconbtn--danger" title="Elimina" aria-label="Elimina">🗑</button></form>';
                     echo '</div></li>';
                 }
                 echo '</ul></div>';

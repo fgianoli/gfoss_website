@@ -16,6 +16,33 @@ class Doc_Riservato {
 
     public const CPT = 'gfoss_doc';
 
+    /**
+     * Chi legge un documento: '' soci GFOSS in regola, 'qgis' membri del gruppo
+     * QGIS Italia, 'qgis_psc' solo il PSC di QGIS Italia.
+     */
+    public const META_AMBITO = '_gfoss_doc_ambito';
+    public const AMBITI = [
+        ''         => 'Soci GFOSS',
+        'qgis'     => 'QGIS Italia · tutto il gruppo',
+        'qgis_psc' => 'QGIS Italia · solo PSC',
+    ];
+
+    public static function ambito( int $post_id ): string {
+        $a = (string) get_post_meta( $post_id, self::META_AMBITO, true );
+        return isset( self::AMBITI[ $a ] ) ? $a : '';
+    }
+
+    /** L'utente corrente può leggere questo documento (pubblicato)? */
+    public static function can_read( \WP_Post $p ): bool {
+        if ( current_user_can( Roles::CAP_MANAGE_SOCI ) || current_user_can( 'manage_options' ) ) { return true; }
+        $uid = get_current_user_id();
+        switch ( self::ambito( $p->ID ) ) {
+            case 'qgis':     return Qgis::is_member( $uid );
+            case 'qgis_psc': return Qgis::is_psc( $uid );
+        }
+        return self::can_download();
+    }
+
     public static function init(): void {
         add_action( 'init',                [ __CLASS__, 'register_cpt' ] );
         add_action( 'add_meta_boxes',      [ __CLASS__, 'metabox' ] );
@@ -86,6 +113,14 @@ class Doc_Riservato {
             <label><strong>Categoria</strong></label><br>
             <input type="text" name="gfoss_doc_cat" value="<?php echo esc_attr( $cat ); ?>" class="widefat" placeholder="es. Verbali CD, Bozze bilancio, Materiali">
         </p>
+        <p>
+            <label><strong>Visibile a</strong></label><br>
+            <select name="gfoss_doc_ambito" class="widefat">
+                <?php foreach ( self::AMBITI as $k => $lbl ) : ?>
+                    <option value="<?php echo esc_attr( $k ); ?>" <?php selected( self::ambito( $post->ID ), $k ); ?>><?php echo esc_html( $lbl ); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </p>
         <script>
         (function(){
             var b = document.getElementById('gfoss-doc-pick');
@@ -110,6 +145,8 @@ class Doc_Riservato {
         if ( ! current_user_can( Roles::CAP_MANAGE_SOCI ) ) { return; }
         update_post_meta( $post_id, '_gfoss_doc_file', (int) ( $_POST['gfoss_doc_file'] ?? 0 ) );
         update_post_meta( $post_id, '_gfoss_doc_cat',  sanitize_text_field( wp_unslash( $_POST['gfoss_doc_cat'] ?? '' ) ) );
+        $amb = sanitize_key( (string) ( $_POST['gfoss_doc_ambito'] ?? '' ) );
+        update_post_meta( $post_id, self::META_AMBITO, isset( self::AMBITI[ $amb ] ) ? $amb : '' );
     }
 
     public static function columns( array $cols ): array {
@@ -127,6 +164,8 @@ class Doc_Riservato {
     public static function column_value( string $col, int $post_id ): void {
         if ( $col === 'gfoss_cat' ) {
             echo esc_html( (string) get_post_meta( $post_id, '_gfoss_doc_cat', true ) );
+            $amb = self::ambito( $post_id );
+            if ( $amb !== '' ) { echo '<br><small>' . esc_html( self::AMBITI[ $amb ] ) . '</small>'; }
         }
         if ( $col === 'gfoss_file' ) {
             $priv = (string) get_post_meta( $post_id, '_gfoss_doc_name', true );
@@ -174,6 +213,10 @@ class Doc_Riservato {
              && ! ( current_user_can( Roles::CAP_MANAGE_SOCI ) && in_array( $post->post_status, [ 'draft', 'pending' ], true ) ) ) {
             return new \WP_REST_Response( 'not-found', 404 );
         }
+        // Documenti QGIS Italia: solo membri del gruppo o del PSC, secondo il livello.
+        if ( ! self::can_read( $post ) ) {
+            return new \WP_REST_Response( 'forbidden', 403 );
+        }
         // File nella cartella protetta (caricati dalla console front-end),
         // altrimenti allegato della Media Library (documenti inseriti da wp-admin).
         $path = Doc_Riservato_Frontend::private_path( $id );
@@ -202,39 +245,67 @@ class Doc_Riservato {
         exit;
     }
 
+    /**
+     * Elenco documenti per chi può leggerli.
+     * Attributo ambito: '' (default) documenti dei soci GFOSS; 'qgis' documenti
+     * di QGIS Italia, con quelli "solo PSC" mostrati ai soli membri del PSC.
+     */
     public static function shortcode( $atts = [], $content = null ): string {
-        if ( ! is_user_logged_in() ) {
-            return '<div class="gf-card gf-card--warn">Per consultare i documenti riservati devi <a href="' . esc_url( wp_login_url( get_permalink() ) ) . '">accedere</a> con le tue credenziali socio.</div>';
-        }
+        $atts = shortcode_atts( [ 'ambito' => '' ], (array) $atts, 'gfoss_documenti_riservati' );
+        $qgis = $atts['ambito'] === Qgis::AMBITO;
         $year = (int) gmdate( 'Y' );
-        $st   = Quote::status_for( get_current_user_id(), $year );
-        if ( ! in_array( $st, [ 'paid', 'expiring' ], true ) ) {
-            return '<div class="gf-card gf-card--warn">L\'accesso ai documenti riservati richiede la quota associativa in regola per il ' . esc_html( (string) $year ) . '. <a href="' . esc_url( home_url( '/area-soci/' ) ) . '">Vai all\'area soci per rinnovare</a>.</div>';
+
+        if ( $qgis ) {
+            $deny = Qgis::gate();
+            if ( $deny !== '' ) { return $deny; }
+        } else {
+            if ( ! is_user_logged_in() ) {
+                return '<div class="gf-card gf-card--warn">Per consultare i documenti riservati devi <a href="' . esc_url( wp_login_url( get_permalink() ) ) . '">accedere</a> con le tue credenziali socio.</div>';
+            }
+            $st = Quote::status_for( get_current_user_id(), $year );
+            if ( ! in_array( $st, [ 'paid', 'expiring' ], true ) ) {
+                return '<div class="gf-card gf-card--warn">L\'accesso ai documenti riservati richiede la quota associativa in regola per il ' . esc_html( (string) $year ) . '. <a href="' . esc_url( home_url( '/area-soci/' ) ) . '">Vai all\'area soci per rinnovare</a>.</div>';
+            }
         }
 
+        // Documenti dell'ambito richiesto, poi filtro per livello (gruppo / solo PSC).
+        $amb_query = $qgis
+            ? [ [ 'key' => self::META_AMBITO, 'value' => [ 'qgis', 'qgis_psc' ], 'compare' => 'IN' ] ]
+            : [ 'relation' => 'OR', [ 'key' => self::META_AMBITO, 'compare' => 'NOT EXISTS' ], [ 'key' => self::META_AMBITO, 'value' => '' ] ];
         $docs = get_posts( [
             'post_type'      => self::CPT,
             'posts_per_page' => -1,
             'post_status'    => [ 'publish', 'private' ],
             'orderby'        => 'date',
             'order'          => 'DESC',
+            'meta_query'     => $amb_query,
         ] );
+        $docs = array_values( array_filter( $docs, [ __CLASS__, 'can_read' ] ) );
         $by_cat = [];
         foreach ( $docs as $d ) {
             $cat = (string) get_post_meta( $d->ID, '_gfoss_doc_cat', true ) ?: 'Generale';
+            if ( $qgis && self::ambito( $d->ID ) === 'qgis_psc' ) { $cat .= ' · solo PSC'; }
             $by_cat[ $cat ][] = $d;
         }
         ksort( $by_cat );
-        $manage = current_user_can( Roles::CAP_MANAGE_SOCI )
-            ? get_posts( [ 'post_type' => 'page', 'name' => 'gestione-documenti', 'post_status' => 'publish', 'numberposts' => 1 ] )
-            : [];
+        if ( $qgis ) {
+            $manage_url = Qgis::can_manage() ? Qgis::page_url( 'documenti' ) : '';
+        } else {
+            $manage     = current_user_can( Roles::CAP_MANAGE_SOCI )
+                ? get_posts( [ 'post_type' => 'page', 'name' => 'gestione-documenti', 'post_status' => 'publish', 'numberposts' => 1 ] )
+                : [];
+            $manage_url = $manage ? (string) get_permalink( $manage[0] ) : '';
+        }
 
         ob_start();
         echo '<div class="gf-area gf-docman gf-docs">';
-        echo '<div class="gf-docs__intro"><span class="gf-docs__lock" aria-hidden="true">🔒</span><p>Area riservata ai soci in regola con la quota ' . esc_html( (string) $year ) . '. '
-           . 'Qui trovi modulistica, deleghe e materiali dell\'associazione: clicca su un documento per scaricarlo.</p>';
-        if ( $manage ) {
-            echo '<a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( get_permalink( $manage[0] ) ) . '">Gestisci documenti</a>';
+        echo '<div class="gf-docs__intro"><span class="gf-docs__lock" aria-hidden="true">🔒</span><p>'
+           . ( $qgis
+               ? 'Documenti riservati ai membri di QGIS Italia in regola con la quota ' . esc_html( (string) $year ) . '. Quelli marcati «solo PSC» li vede solo il PSC.'
+               : 'Area riservata ai soci in regola con la quota ' . esc_html( (string) $year ) . '. Qui trovi modulistica, deleghe e materiali dell\'associazione: clicca su un documento per scaricarlo.' )
+           . '</p>';
+        if ( $manage_url !== '' ) {
+            echo '<a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( $manage_url ) . '">Gestisci documenti</a>';
         }
         echo '</div>';
 

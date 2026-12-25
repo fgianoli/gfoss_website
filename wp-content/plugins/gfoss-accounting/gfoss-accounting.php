@@ -3,7 +3,7 @@
  * Plugin Name:       GFOSS Accounting
  * Plugin URI:        https://gfoss.it
  * Description:       Contabilità entrate/uscite per GFOSS.it APS — accessibile a Tesoriere, Revisore e Amministratori. Dipende da "GFOSS Members".
- * Version:           1.4.0
+ * Version:           1.5.0
  * Requires at least: 6.4
  * Requires PHP:      8.1
  * Author:            GFOSS.it APS
@@ -13,7 +13,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
-define( 'GFOSS_ACCOUNTING_VERSION', '1.4.0' );
+define( 'GFOSS_ACCOUNTING_VERSION', '1.5.0' );
 define( 'GFOSS_ACCOUNTING_FILE',    __FILE__ );
 define( 'GFOSS_ACCOUNTING_DIR',     plugin_dir_path( __FILE__ ) );
 define( 'GFOSS_ACCOUNTING_URL',     plugin_dir_url( __FILE__ ) );

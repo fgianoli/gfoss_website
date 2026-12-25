@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  */
 class Schema {
 
-    public const DB_VERSION = '3';
+    public const DB_VERSION = '4'; // 4: categoria Raccolta fondi QGIS Italia
 
     /** Transient che limita a un tentativo l'ora l'aggiunta del vincolo UNIQUE su quota_id. */
     private const UNIQUE_RETRY = 'gfoss_acc_unique_quota_retry';
@@ -84,6 +84,7 @@ class Schema {
             [ 'slug' => 'donazione',            'label' => 'Donazione',                             'tipo' => 'entrata' ],
             [ 'slug' => 'contributo_pubblico',  'label' => 'Contributo pubblico',                   'tipo' => 'entrata' ],
             [ 'slug' => 'raccolta_fondi',       'label' => 'Raccolta fondi',                        'tipo' => 'entrata' ],
+            [ 'slug' => 'raccolta_fondi_qgis',  'label' => 'Raccolta fondi QGIS Italia',            'tipo' => 'entrata' ],
             [ 'slug' => 'cinque_per_mille',     'label' => '5 per mille',                            'tipo' => 'entrata' ],
             [ 'slug' => 'spesa_eventi',         'label' => 'Eventi e workshop',                      'tipo' => 'uscita' ],
             [ 'slug' => 'rimborso_volontario',  'label' => 'Rimborso spese volontari (art. 8)',     'tipo' => 'uscita' ],

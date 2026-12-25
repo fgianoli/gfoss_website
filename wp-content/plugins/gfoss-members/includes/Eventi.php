@@ -15,6 +15,13 @@ class Eventi {
 
     public const CPT = 'gfoss_evento';
 
+    /** Ambito dell'evento: '' GFOSS.it, 'qgis' QGIS Italia (gestito dal PSC). */
+    public const META_AMBITO = '_gf_ev_ambito';
+
+    public static function ambito( int $id ): string {
+        return (string) get_post_meta( $id, self::META_AMBITO, true ) === Qgis::AMBITO ? Qgis::AMBITO : '';
+    }
+
     public static function init(): void {
         add_action( 'init',                   [ __CLASS__, 'register_cpt' ] );
         add_action( 'add_meta_boxes',         [ __CLASS__, 'metabox' ] );
@@ -85,6 +92,11 @@ class Eventi {
                 <input type="number" name="gf_ev_posti" value="<?php echo esc_attr( $posti ); ?>" class="widefat" min="0"></p>
             <p class="full"><label>Link esterno <small>(sito dell'evento, facoltativo)</small></label>
                 <input type="url" name="gf_ev_url" value="<?php echo esc_attr( $url ); ?>" class="widefat" placeholder="https://2026.foss4g.it/"></p>
+            <p><label>Ambito</label>
+                <select name="gf_ev_ambito" class="widefat">
+                    <option value="" <?php selected( self::ambito( $post->ID ), '' ); ?>>GFOSS.it</option>
+                    <option value="qgis" <?php selected( self::ambito( $post->ID ), 'qgis' ); ?>>QGIS Italia (gestito dal PSC)</option>
+                </select></p>
         </div>
         <?php
     }
@@ -111,6 +123,7 @@ class Eventi {
         update_post_meta( $post_id, '_gf_ev_url',       esc_url_raw( wp_unslash( $_POST['gf_ev_url'] ?? '' ) ) );
         update_post_meta( $post_id, '_gf_ev_scadenza',  sanitize_text_field( wp_unslash( $_POST['gf_ev_scadenza'] ?? '' ) ) );
         update_post_meta( $post_id, '_gf_ev_posti',     (int) ( $_POST['gf_ev_posti'] ?? 0 ) );
+        update_post_meta( $post_id, self::META_AMBITO,  sanitize_key( (string) ( $_POST['gf_ev_ambito'] ?? '' ) ) === Qgis::AMBITO ? Qgis::AMBITO : '' );
     }
 
     /** Intervallo date leggibile: singolo giorno, multi-giorno o con orario. */
@@ -208,15 +221,22 @@ class Eventi {
     }
 
     public static function shortcode( $atts = [] ): string {
+        // ambito="qgis": solo gli eventi QGIS Italia. Senza attributo tutti, con badge.
+        $atts = shortcode_atts( [ 'ambito' => '' ], (array) $atts, 'gfoss_eventi' );
+        $only_qgis = $atts['ambito'] === Qgis::AMBITO;
         $now = time();
-        $events = get_posts( [
+        $args = [
             'post_type'      => self::CPT,
             'posts_per_page' => -1,
             'post_status'    => 'publish',
             'meta_key'       => '_gf_ev_data',
             'orderby'        => 'meta_value',
             'order'          => 'ASC',
-        ] );
+        ];
+        $events = get_posts( $args );
+        if ( $only_qgis ) {
+            $events = array_filter( $events, static fn( $e ) => self::ambito( $e->ID ) === Qgis::AMBITO );
+        }
         // Eventi futuri o in corso: resta visibile fino alla fine (per i multi-giorno).
         $events = array_filter( $events, static function ( $e ) use ( $now ) {
             $d   = (string) get_post_meta( $e->ID, '_gf_ev_data', true );
@@ -264,7 +284,7 @@ class Eventi {
             $when  = self::format_date( $d, $fine );
 
             echo '<article class="gf-evento">';
-            echo '<h3>' . esc_html( $e->post_title ) . '</h3>';
+            echo '<h3>' . ( ! $only_qgis && self::ambito( $e->ID ) === Qgis::AMBITO ? '<span class="gf-badge gf-badge--qgis">QGIS Italia</span> ' : '' ) . esc_html( $e->post_title ) . '</h3>';
             echo '<p class="gf-evento__meta">';
             if ( $when )  { echo '📅 ' . esc_html( $when ) . ' '; }
             if ( $luogo ) { echo '&nbsp; 📍 ' . esc_html( $luogo ) . ( $indir ? ', ' . esc_html( $indir ) : '' ); }

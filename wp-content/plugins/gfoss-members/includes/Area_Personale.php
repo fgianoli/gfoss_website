@@ -31,6 +31,8 @@ class Area_Personale {
             'gfoss_documenti_riservati', 'gfoss_progetti', 'gfoss_sondaggi',
             'gfoss_registro_volontari', 'gfoss_gestione_eventi', 'gfoss_gestione_soci', 'gfoss_scrivi_news', 'gfoss_gestione_documenti',
             'gfoss_console_direttivo', 'gfoss_comunicazioni_soci', 'gfoss_votazioni', 'gfoss_elenco_soci', 'gfoss_bilanci',
+            // QGIS Italia
+            'gfoss_qgis_psc', 'gfoss_qgis_news', 'gfoss_qgis_area', 'gfoss_qgis_console', 'gfoss_qgis_membri', 'gfoss_qgis_testi', 'gfoss_gestione_progetti',
         ];
         foreach ( $shortcodes as $sc ) {
             if ( has_shortcode( $post->post_content, $sc ) ) {
@@ -244,6 +246,18 @@ class Area_Personale {
                     <?php endif; ?>
                     <p class="gf-muted">Verbali del CD, bozze di bilancio, materiali di lavoro: visibili solo ai soci in regola.</p>
                 </section>
+
+                <!-- QGIS ITALIA (solo membri del gruppo) -------------- -->
+                <?php if ( Qgis::has_member_role( (int) $user->ID ) && ( $qgis_area = Qgis::page_url( 'area' ) ) ) : ?>
+                <section class="gf-area__card">
+                    <header class="gf-area__card-head"><h2><span class="gf-badge gf-badge--qgis">QGIS Italia</span></h2></header>
+                    <p><a class="gf-btn gf-btn--ghost" href="<?php echo esc_url( $qgis_area ); ?>">Area riservata del gruppo →</a></p>
+                    <?php if ( Qgis::can_manage() && ( $qgis_console = Qgis::page_url( 'console' ) ) ) : ?>
+                        <p><a class="gf-btn gf-btn--ghost" href="<?php echo esc_url( $qgis_console ); ?>">Console del PSC →</a></p>
+                    <?php endif; ?>
+                    <p class="gf-muted">Documenti del gruppo<?php echo Qgis::has_psc_role( (int) $user->ID ) ? ', strumenti e votazioni del PSC' : ''; ?>.</p>
+                </section>
+                <?php endif; ?>
 
                 <!-- SERVIZIO METADATI RNDT ---------------------------- -->
                 <?php

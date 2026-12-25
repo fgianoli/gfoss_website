@@ -18,12 +18,24 @@ class Eventi_Frontend {
         add_action( 'admin_post_gfoss_evento_delete', [ __CLASS__, 'handle_delete' ] );
     }
 
-    private static function can(): bool {
-        return is_user_logged_in() && current_user_can( 'edit_posts' );
+    /** Con $qgis la console è quella degli eventi QGIS Italia (ambito="qgis"), gestita dal PSC. */
+    private static function can( bool $qgis = false ): bool {
+        if ( ! is_user_logged_in() ) { return false; }
+        return $qgis ? Qgis::can_manage() : current_user_can( 'edit_posts' );
+    }
+
+    private static function posted_qgis(): bool {
+        return sanitize_key( (string) ( $_POST['scope'] ?? '' ) ) === Qgis::AMBITO;
+    }
+
+    /** L'evento è gestibile da questa console? Il PSC tocca solo gli eventi QGIS Italia. */
+    private static function in_scope( int $id, bool $qgis ): bool {
+        return ! $qgis || Eventi::ambito( $id ) === Qgis::AMBITO;
     }
 
     public static function handle_save(): void {
-        if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
+        $qgis = self::posted_qgis();
+        if ( ! self::can( $qgis ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_evento' );
 
         $id    = (int) ( $_POST['evento_id'] ?? 0 );
@@ -35,9 +47,12 @@ class Eventi_Frontend {
         if ( $id ) {
             // Solo eventi: un ID di altro tipo (pagina, documento riservato...) viene rifiutato.
             $postarr['ID'] = Post_Guard::require( $id, Eventi::CPT )->ID;
+            if ( ! self::in_scope( $id, $qgis ) ) { self::back( 'err' ); }
             $id = (int) wp_update_post( $postarr );
         } else {
             $id = (int) wp_insert_post( $postarr );
+            // Un evento creato dalla console del PSC è sempre di QGIS Italia.
+            if ( $id && $qgis ) { update_post_meta( $id, Eventi::META_AMBITO, Qgis::AMBITO ); }
         }
         if ( ! $id ) { self::back( 'err' ); }
 
@@ -53,9 +68,11 @@ class Eventi_Frontend {
     }
 
     public static function handle_delete(): void {
-        if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
+        $qgis = self::posted_qgis();
+        if ( ! self::can( $qgis ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_evento' );
         $post = Post_Guard::require( (int) ( $_POST['evento_id'] ?? 0 ), Eventi::CPT );
+        if ( ! self::in_scope( $post->ID, $qgis ) ) { self::back( 'err' ); }
         wp_trash_post( $post->ID );
         self::back( 'deleted' );
     }
@@ -66,21 +83,25 @@ class Eventi_Frontend {
         exit;
     }
 
-    public static function render(): string {
-        if ( ! self::can() ) {
-            return '<div class="gf-card gf-card--warn">Sezione riservata a chi gestisce gli eventi (Comunicazione/Direttivo).</div>';
+    public static function render( $atts = [] ): string {
+        $atts = shortcode_atts( [ 'ambito' => '' ], (array) $atts, 'gfoss_gestione_eventi' );
+        $qgis = $atts['ambito'] === Qgis::AMBITO;
+        if ( ! self::can( $qgis ) ) {
+            return '<div class="gf-card gf-card--warn">' . ( $qgis ? 'Sezione riservata al PSC di QGIS Italia.' : 'Sezione riservata a chi gestisce gli eventi (Comunicazione/Direttivo).' ) . '</div>';
         }
 
         $action = esc_url( admin_url( 'admin-post.php' ) );
-        $nonce  = wp_nonce_field( 'gfoss_evento', '_wpnonce', true, false );
+        // Il campo scope dice agli handler quale console ha inviato il form.
+        $nonce  = wp_nonce_field( 'gfoss_evento', '_wpnonce', true, false ) . '<input type="hidden" name="scope" value="' . ( $qgis ? Qgis::AMBITO : '' ) . '">';
         $msg    = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
         $edit   = (int) ( $_GET['ev_edit'] ?? 0 );
         $ed     = Post_Guard::find( $edit, Eventi::CPT );
+        if ( $ed && ! self::in_scope( $ed->ID, $qgis ) ) { $ed = null; }
         $m      = static fn( string $k ) => $ed ? esc_attr( (string) get_post_meta( $ed->ID, $k, true ) ) : '';
 
         ob_start();
         echo '<div class="gf-area gf-vol">';
-        echo '<header class="gf-area__head"><div><p class="gf-area__eyebrow">Consiglio Direttivo</p><h1 class="gf-area__title">Gestione eventi</h1><p class="gf-area__sub">Crea e modifica gli eventi del sito. A questi si agganciano le liste volontari.</p></div></header>';
+        echo '<header class="gf-area__head"><div><p class="gf-area__eyebrow">' . ( $qgis ? 'QGIS Italia · PSC' : 'Consiglio Direttivo' ) . '</p><h1 class="gf-area__title">' . ( $qgis ? 'Eventi QGIS Italia' : 'Gestione eventi' ) . '</h1><p class="gf-area__sub">' . ( $qgis ? 'QGIS Day, incontri utenti e workshop: compaiono nell\'agenda del sito con l\'etichetta QGIS Italia.' : 'Crea e modifica gli eventi del sito. A questi si agganciano le liste volontari.' ) . '</p></div></header>';
 
         $notes = [ 'saved' => [ 'success', 'Evento salvato.' ], 'deleted' => [ 'success', 'Evento spostato nel cestino.' ], 'err' => [ 'warn', 'Controlla i dati: il titolo è obbligatorio.' ] ];
         if ( isset( $notes[ $msg ] ) ) {
@@ -108,6 +129,7 @@ class Eventi_Frontend {
 
         // Elenco eventi
         $eventi = get_posts( [ 'post_type' => Eventi::CPT, 'numberposts' => 100, 'post_status' => [ 'publish', 'future', 'draft' ], 'meta_key' => '_gf_ev_data', 'orderby' => 'meta_value', 'order' => 'DESC' ] );
+        if ( $qgis ) { $eventi = array_values( array_filter( $eventi, static fn( $e ) => Eventi::ambito( $e->ID ) === Qgis::AMBITO ) ); }
         echo '<section class="gf-card"><h2 style="margin-top:0">Eventi (' . count( $eventi ) . ')</h2>';
         if ( ! $eventi ) {
             echo '<p class="gf-muted">Nessun evento ancora creato.</p>';
@@ -116,7 +138,7 @@ class Eventi_Frontend {
             foreach ( $eventi as $ev ) {
                 $ini = (string) get_post_meta( $ev->ID, '_gf_ev_data', true );
                 $fin = (string) get_post_meta( $ev->ID, '_gf_ev_data_fine', true );
-                echo '<tr><td><strong>' . esc_html( $ev->post_title ) . '</strong></td>';
+                echo '<tr><td>' . ( ! $qgis && Eventi::ambito( $ev->ID ) === Qgis::AMBITO ? '<span class="gf-badge gf-badge--qgis">QGIS Italia</span> ' : '' ) . '<strong>' . esc_html( $ev->post_title ) . '</strong></td>';
                 echo '<td>' . esc_html( $ini ? Volontari::format_periodo( $ini, $fin ) : '—' ) . '</td>';
                 echo '<td>' . esc_html( (string) get_post_meta( $ev->ID, '_gf_ev_luogo', true ) ?: '—' ) . '</td>';
                 echo '<td style="white-space:nowrap"><a class="gf-btn gf-btn--ghost gf-btn--sm" href="' . esc_url( add_query_arg( 'ev_edit', $ev->ID, remove_query_arg( 'msg' ) ) ) . '">Modifica</a> ';

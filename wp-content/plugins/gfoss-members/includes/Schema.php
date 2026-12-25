@@ -181,6 +181,7 @@ class Schema {
         $sql_vz = "CREATE TABLE $t_vz (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             convocazione_id BIGINT UNSIGNED NULL DEFAULT NULL,
+            ambito VARCHAR(16) NOT NULL DEFAULT 'assemblea',
             titolo VARCHAR(255) NOT NULL,
             descrizione TEXT NULL,
             tipo VARCHAR(16) NOT NULL DEFAULT 'palese',
@@ -198,6 +199,7 @@ class Schema {
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY  (id),
             KEY convocazione_id (convocazione_id),
+            KEY ambito (ambito),
             KEY stato (stato)
         ) $charset;";
 

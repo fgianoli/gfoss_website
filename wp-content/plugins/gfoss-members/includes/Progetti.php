@@ -17,6 +17,18 @@ class Progetti {
 
     public const CPT = 'gfoss_progetto';
 
+    /** Ambito della campagna: '' GFOSS.it, 'qgis' QGIS Italia (gestita dal PSC). */
+    public const META_AMBITO = '_gf_pr_ambito';
+
+    public static function ambito( int $id ): string {
+        return (string) get_post_meta( $id, self::META_AMBITO, true ) === Qgis::AMBITO ? Qgis::AMBITO : '';
+    }
+
+    /** Badge "QGIS Italia" per le campagne del gruppo ('' per le altre). */
+    public static function badge( int $id ): string {
+        return self::ambito( $id ) === Qgis::AMBITO ? '<span class="gf-badge gf-badge--qgis">QGIS Italia</span> ' : '';
+    }
+
     public static function init(): void {
         add_action( 'init',                   [ __CLASS__, 'register_cpt' ] );
         add_action( 'add_meta_boxes',         [ __CLASS__, 'metaboxes' ] );
@@ -90,6 +102,11 @@ class Progetti {
                 <option value="attiva" <?php selected( $stato, 'attiva' ); ?>>Attiva</option>
                 <option value="chiusa" <?php selected( $stato, 'chiusa' ); ?>>Chiusa</option>
             </select></p>
+        <p><label><strong>Ambito</strong></label><br>
+            <select name="gf_pr_ambito" class="widefat">
+                <option value="" <?php selected( self::ambito( $post->ID ), '' ); ?>>GFOSS.it</option>
+                <option value="qgis" <?php selected( self::ambito( $post->ID ), 'qgis' ); ?>>QGIS Italia (gestita dal PSC)</option>
+            </select></p>
         <p><label><strong>Se l'obiettivo non è raggiunto</strong></label><br>
             <textarea name="gf_pr_nota_mancato" rows="3" class="widefat" placeholder="Es. i fondi raccolti saranno destinati al progetto nei limiti del possibile o a finalità analoghe."><?php echo esc_textarea( $nota ); ?></textarea></p>
         <p><label><strong>Rendicontazione</strong> <small>(come sono stati usati i fondi)</small></label><br>
@@ -136,6 +153,7 @@ class Progetti {
         update_post_meta( $post_id, '_gf_pr_stato',        sanitize_key( $_POST['gf_pr_stato'] ?? 'attiva' ) );
         update_post_meta( $post_id, '_gf_pr_nota_mancato', sanitize_textarea_field( wp_unslash( $_POST['gf_pr_nota_mancato'] ?? '' ) ) );
         update_post_meta( $post_id, '_gf_pr_rendiconto',   wp_kses_post( wp_unslash( $_POST['gf_pr_rendiconto'] ?? '' ) ) );
+        update_post_meta( $post_id, self::META_AMBITO,     sanitize_key( (string) ( $_POST['gf_pr_ambito'] ?? '' ) ) === Qgis::AMBITO ? Qgis::AMBITO : '' );
     }
 
     public static function columns( array $cols ): array {
@@ -169,8 +187,13 @@ class Progetti {
     }
 
     public static function shortcode( $atts = [] ): string {
-        $atts = shortcode_atts( [ 'stato' => 'attiva' ], $atts, 'gfoss_progetti' );
-        $q = get_posts( [ 'post_type' => self::CPT, 'post_status' => 'publish', 'posts_per_page' => -1, 'orderby' => 'menu_order date', 'order' => 'DESC' ] );
+        // ambito="qgis" mostra solo le campagne QGIS Italia; senza attributo tutte, con badge.
+        $atts = shortcode_atts( [ 'stato' => 'attiva', 'ambito' => '' ], $atts, 'gfoss_progetti' );
+        $args = [ 'post_type' => self::CPT, 'post_status' => 'publish', 'posts_per_page' => -1, 'orderby' => 'menu_order date', 'order' => 'DESC' ];
+        if ( $atts['ambito'] === Qgis::AMBITO ) {
+            $args['meta_query'] = [ [ 'key' => self::META_AMBITO, 'value' => Qgis::AMBITO ] ];
+        }
+        $q = get_posts( $args );
         if ( ! $q ) { return '<p class="gf-muted">Nessuna campagna al momento.</p>'; }
 
         ob_start();
@@ -182,7 +205,7 @@ class Progetti {
                 echo '<a href="' . esc_url( get_permalink( $p ) ) . '" class="gf-cf-card__img">' . get_the_post_thumbnail( $p->ID, 'medium_large' ) . '</a>';
             }
             echo '<div class="gf-cf-card__body">';
-            echo '<h3><a href="' . esc_url( get_permalink( $p ) ) . '">' . esc_html( $p->post_title ) . '</a></h3>';
+            echo '<h3>' . ( $atts['ambito'] === '' ? self::badge( $p->ID ) : '' ) . '<a href="' . esc_url( get_permalink( $p ) ) . '">' . esc_html( $p->post_title ) . '</a></h3>';
             echo '<p>' . esc_html( wp_trim_words( wp_strip_all_tags( $p->post_content ), 24 ) ) . '</p>';
             echo self::progress_bar( $p->ID );
             echo '<p><a class="gf-btn gf-btn--orange" href="' . esc_url( get_permalink( $p ) ) . '">' . ( $open ? 'Sostieni' : 'Vedi la campagna' ) . '</a></p>';
@@ -201,6 +224,10 @@ class Progetti {
 
         ob_start();
         echo '<div class="gf-cf">';
+        if ( self::ambito( $id ) === Qgis::AMBITO ) {
+            $qp = Qgis::page_url( 'home' );
+            echo '<p class="gf-cf__ambito">' . self::badge( $id ) . 'Campagna di QGIS Italia, gruppo di lavoro di GFOSS.it APS' . ( $qp ? ' · <a href="' . esc_url( $qp ) . '">Scopri QGIS Italia</a>' : '' ) . '</p>';
+        }
         if ( $msg === 'grazie' ) { echo '<div class="gf-card gf-card--ok">Grazie per il tuo sostegno! La donazione sarà visibile appena confermata.</div>'; }
         if ( $msg === 'errore' ) { echo '<div class="gf-card gf-card--warn">Qualcosa non ha funzionato. Riprova o scrivici a info@gfoss.it.</div>'; }
 

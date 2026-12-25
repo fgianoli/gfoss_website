@@ -608,6 +608,57 @@ gfoss_seed_page( 'mappa-soci', 'Mappa dei soci', $area_id, <<<HTML
 HTML
 , 5 );
 
+// 14. QGIS Italia — sezione del gruppo di lavoro e del suo PSC.
+// Gli slug delle pagine figlie hanno il suffisso -qgis / -psc perché altre parti
+// del sito cercano le pagine per slug (es. "votazioni") e non devono confondersi.
+// Gli ID finiscono nell'option gfoss_qgis_pages, letta da Qgis::page_url().
+WP_CLI::log( 'QGIS Italia:' );
+$qgis_id = gfoss_seed_page( 'qgis-italia', 'QGIS Italia', 0, <<<HTML
+<!-- wp:shortcode -->
+[gfoss_qgis_testo blocco="intro"]
+<!-- /wp:shortcode -->
+<!-- wp:heading --><h2>Il PSC</h2><!-- /wp:heading -->
+<!-- wp:shortcode -->
+[gfoss_qgis_testo blocco="psc"]
+<!-- /wp:shortcode -->
+<!-- wp:shortcode -->
+[gfoss_qgis_psc]
+<!-- /wp:shortcode -->
+<!-- wp:heading --><h2>News</h2><!-- /wp:heading -->
+<!-- wp:shortcode -->
+[gfoss_qgis_news n="6"]
+<!-- /wp:shortcode -->
+<!-- wp:heading --><h2>Campagne di crowdfunding</h2><!-- /wp:heading -->
+<!-- wp:paragraph --><p>Le donazioni sono acquisite da GFOSS.it APS e rendicontate a parte per QGIS Italia (art. 7 D.Lgs. 117/2017).</p><!-- /wp:paragraph -->
+<!-- wp:shortcode -->
+[gfoss_progetti ambito="qgis"]
+<!-- /wp:shortcode -->
+<!-- wp:heading --><h2>Eventi</h2><!-- /wp:heading -->
+<!-- wp:shortcode -->
+[gfoss_eventi ambito="qgis"]
+<!-- /wp:shortcode -->
+<!-- wp:paragraph --><p>Fai parte del gruppo? Entra nell'<a href="/qgis-italia/area-riservata-qgis/">area riservata di QGIS Italia</a>.</p><!-- /wp:paragraph -->
+HTML
+, 0 );
+
+$qgis_pages = [ 'home' => $qgis_id ];
+$qgis_defs  = [
+    // chiave         slug                    titolo                       shortcode                                       ordine
+    'area'        => [ 'area-riservata-qgis', 'Area riservata QGIS Italia', '[gfoss_qgis_area]',                            1 ],
+    'console'     => [ 'console-psc',         'Console del PSC',            '[gfoss_qgis_console]',                         2 ],
+    'scrivi-news' => [ 'scrivi-news-qgis',    'Scrivi una news QGIS Italia', '[gfoss_scrivi_news tipo="qgis"]',             3 ],
+    'documenti'   => [ 'documenti-qgis',      'Documenti QGIS Italia',      '[gfoss_gestione_documenti ambito="qgis"]',     4 ],
+    'campagne'    => [ 'campagne-qgis',       'Campagne QGIS Italia',       '[gfoss_gestione_progetti ambito="qgis"]',      5 ],
+    'eventi'      => [ 'eventi-qgis',         'Eventi QGIS Italia',         '[gfoss_gestione_eventi ambito="qgis"]',        6 ],
+    'votazioni'   => [ 'votazioni-psc',       'Votazioni del PSC',          '[gfoss_votazioni ambito="psc"]',               7 ],
+    'membri'      => [ 'membri-qgis',         'Membri QGIS Italia',         '[gfoss_qgis_membri]',                          8 ],
+    'testi'       => [ 'testi-qgis',          'Testi della pagina QGIS Italia', '[gfoss_qgis_testi]',                     9 ],
+];
+foreach ( $qgis_defs as $key => [ $slug, $title, $sc, $order ] ) {
+    $qgis_pages[ $key ] = gfoss_seed_page( $slug, $title, $qgis_id, "<!-- wp:shortcode -->\n{$sc}\n<!-- /wp:shortcode -->", $order );
+}
+update_option( 'gfoss_qgis_pages', $qgis_pages, false );
+
 // --- Impostazioni di lettura: Home statica + archivio News ---------------
 // front-page.php disegna la home; index.php disegna l'elenco News.
 $home_pg = gfoss_seed_page( 'home', 'Home', 0, '<!-- wp:paragraph --><p>GFOSS.it APS — Associazione Italiana per l\'Informazione Geografica Libera.</p><!-- /wp:paragraph -->', 0 );
@@ -668,6 +719,7 @@ $pages = [
     [ 'title' => 'News',          'page' => $news_id ?: 0, 'url' => $news_id ? '' : home_url( '/blog/' ) ],
     [ 'title' => 'Eventi',        'page' => 0, 'url' => home_url( '/eventi/' ) ],
     [ 'title' => 'Progetti',      'page' => 0, 'url' => home_url( '/progetti/' ) ],
+    [ 'title' => 'QGIS Italia',   'page' => $qgis_id ],
     [ 'title' => 'Iscriviti',     'page' => 0, 'url' => home_url( '/associazione/iscrizioni-rinnovi/' ) ],
     [ 'title' => 'Area soci',     'page' => 0, 'url' => home_url( '/area-soci/' ) ],
 ];

@@ -16,12 +16,26 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *    dell'urna (a prova di manomissione). Voti append-only.
  *  - Scheda bianca esplicita, quorum, apertura/chiusura programmata, verbale PDF.
  *
- * Shortcode [gfoss_votazioni].
+ * Shortcode [gfoss_votazioni]. Con ambito="psc" gestisce le votazioni del PSC
+ * di QGIS Italia: le crea il PSC, votano i soli membri del PSC in regola con la
+ * quota, ciascuno con peso 1 (niente deleghe, niente convocazione).
  */
 class Votazioni {
 
     const DEFAULT_OPZIONI = [ 'Favorevole', 'Contrario', 'Astenuto' ];
     const ROLES = [ 'gfoss_socio','gfoss_consigliere','gfoss_presidente','gfoss_tesoriere','gfoss_revisore','gfoss_comunicazione','gfoss_segreteria' ];
+
+    /** Ambiti: assemblea dei soci GFOSS e PSC di QGIS Italia. */
+    const AMBITI = [ 'assemblea', 'psc' ];
+
+    /** Ambito di una votazione (le righe precedenti alla colonna valgono assemblea). */
+    public static function amb( array $vz ): string {
+        return ( $vz['ambito'] ?? '' ) === 'psc' ? 'psc' : 'assemblea';
+    }
+
+    private static function norm_amb( string $a ): string {
+        return in_array( $a, self::AMBITI, true ) ? $a : 'assemblea';
+    }
 
     public static function init(): void {
         add_shortcode( 'gfoss_votazioni', [ __CLASS__, 'render' ] );
@@ -49,8 +63,15 @@ class Votazioni {
         }
     }
 
-    private static function can_manage(): bool {
-        return current_user_can( Roles::CAP_MANAGE_ASSEMBLEE );
+    private static function can_manage( string $ambito = 'assemblea' ): bool {
+        return $ambito === 'psc' ? Qgis::can_manage() : current_user_can( Roles::CAP_MANAGE_ASSEMBLEE );
+    }
+
+    /** Può vedere votazioni e risultati di questo ambito? */
+    private static function can_view( string $ambito ): bool {
+        if ( ! is_user_logged_in() ) { return false; }
+        if ( $ambito === 'psc' ) { return Qgis::can_manage(); }
+        return gfoss_members_is_socio( get_current_user_id() ) || self::can_manage();
     }
 
     // --- Lettura -----------------------------------------------------------
@@ -61,9 +82,9 @@ class Votazioni {
         return $row ?: null;
     }
 
-    public static function all(): array {
+    public static function all( string $ambito = 'assemblea' ): array {
         global $wpdb;
-        return (array) $wpdb->get_results( 'SELECT * FROM ' . Schema::table_votazioni() . ' ORDER BY id DESC', ARRAY_A );
+        return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . Schema::table_votazioni() . ' WHERE ambito = %s ORDER BY id DESC', self::norm_amb( $ambito ) ), ARRAY_A );
     }
 
     public static function options( array $vz ): array {
@@ -95,9 +116,22 @@ class Votazioni {
         return $w;
     }
 
+    /** Ha diritto di voto in questo ambito (prima di deleghe e pesi)? */
+    private static function is_voter( string $ambito, int $uid ): bool {
+        if ( ! self::in_regola( $uid ) ) { return false; }
+        return $ambito !== 'psc' || Qgis::has_psc_role( $uid );
+    }
+
     /** Snapshot degli aventi diritto al momento dell'apertura: [uid => peso]. */
-    private static function snapshot_electorate( int $conv_id ): array {
+    private static function snapshot_electorate( int $conv_id, string $ambito = 'assemblea' ): array {
         $snap = [];
+        if ( $ambito === 'psc' ) {
+            // PSC: un voto a testa per i membri del PSC in regola.
+            foreach ( Qgis::psc_members() as $u ) {
+                if ( self::is_voter( 'psc', (int) $u->ID ) ) { $snap[ (int) $u->ID ] = 1; }
+            }
+            return $snap;
+        }
         foreach ( get_users( [ 'role__in' => self::ROLES, 'fields' => [ 'ID' ] ] ) as $u ) {
             $uid = (int) $u->ID;
             if ( ! self::in_regola( $uid ) ) { continue; }
@@ -119,6 +153,7 @@ class Votazioni {
         $snap = self::electorate( $vz );
         if ( is_array( $snap ) ) { return (int) ( $snap[ $uid ] ?? 0 ); }
         // Fallback (votazioni senza snapshot): calcolo vivo.
+        if ( self::amb( $vz ) === 'psc' ) { return self::is_voter( 'psc', $uid ) ? 1 : 0; }
         if ( ! self::in_regola( $uid ) || self::has_delegated( (int) $vz['convocazione_id'], $uid ) ) { return 0; }
         return self::live_weight( (int) $vz['convocazione_id'], $uid );
     }
@@ -132,6 +167,7 @@ class Votazioni {
         if ( $vz['stato'] !== 'aperta' ) { return 'Votazione non aperta.'; }
         if ( self::eligible_weight( $vz, $uid ) <= 0 ) {
             if ( ! self::in_regola( $uid ) ) { return 'Devi essere in regola con la quota per votare.'; }
+            if ( self::amb( $vz ) === 'psc' ) { return 'Votano solo i membri del PSC di QGIS Italia.'; }
             if ( self::has_delegated( (int) $vz['convocazione_id'], $uid ) ) { return 'Hai delegato un altro socio: voterà lui per te.'; }
             return 'Non risulti tra gli aventi diritto per questa votazione.';
         }
@@ -193,7 +229,7 @@ class Votazioni {
         global $wpdb;
         $vz = self::get( $id );
         if ( ! $vz ) { return; }
-        $snap = self::snapshot_electorate( (int) $vz['convocazione_id'] );
+        $snap = self::snapshot_electorate( (int) $vz['convocazione_id'], self::amb( $vz ) );
         $wpdb->update( Schema::table_votazioni(), [
             'stato'      => 'aperta',
             'apertura'   => current_time( 'mysql' ),
@@ -256,10 +292,13 @@ class Votazioni {
     }
 
     public static function handle_create(): void {
-        if ( ! self::can_manage() ) { wp_die( 'Permesso negato.' ); }
+        $amb = self::norm_amb( sanitize_key( (string) ( $_POST['ambito'] ?? '' ) ) );
+        if ( ! self::can_manage( $amb ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_voto' );
         global $wpdb;
         $d = self::parse_form();
+        $d['ambito'] = $amb;
+        if ( $amb === 'psc' ) { $d['convocazione_id'] = null; }  // il PSC non vota in assemblea
         if ( $d['titolo'] === '' ) { self::back( 'err' ); }
         $d['stato'] = 'bozza';
         $d['created_by'] = get_current_user_id();
@@ -268,25 +307,27 @@ class Votazioni {
     }
 
     public static function handle_edit(): void {
-        if ( ! self::can_manage() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_voto' );
         global $wpdb;
         $id = (int) ( $_POST['id'] ?? 0 );
         $vz = self::get( $id );
-        if ( ! $vz || $vz['stato'] !== 'bozza' ) { self::back( 'edit_no' ); }
+        // Il permesso dipende dall'ambito della votazione salvata, non dal form.
+        if ( ! $vz || ! self::can_manage( self::amb( $vz ) ) ) { wp_die( 'Permesso negato.' ); }
+        if ( $vz['stato'] !== 'bozza' ) { self::back( 'edit_no' ); }
         $d = self::parse_form();
+        if ( self::amb( $vz ) === 'psc' ) { $d['convocazione_id'] = null; }
         if ( $d['titolo'] === '' ) { self::back( 'err' ); }
         $wpdb->update( Schema::table_votazioni(), $d, [ 'id' => $id ] );
         self::back( 'state' );
     }
 
     public static function handle_state(): void {
-        if ( ! self::can_manage() ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_voto' );
         global $wpdb;
         $id = (int) ( $_POST['id'] ?? 0 );
         $op = sanitize_key( (string) ( $_POST['op'] ?? '' ) );
         $vz = self::get( $id );
+        if ( ! $vz || ! self::can_manage( self::amb( $vz ) ) ) { wp_die( 'Permesso negato.' ); }
 
         // Transizioni ammesse: bozza → aperta → chiusa, ed eliminazione solo in bozza.
         // Prima "apri" funzionava anche su una votazione chiusa (rifaceva l'elettorato
@@ -395,9 +436,9 @@ class Votazioni {
     }
 
     public static function handle_pdf(): void {
-        if ( ! is_user_logged_in() || ( ! gfoss_members_is_socio( get_current_user_id() ) && ! self::can_manage() ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_voto_pdf' );
         $vz = self::get( (int) ( $_GET['id'] ?? 0 ) );
+        if ( ! $vz || ! self::can_view( self::amb( $vz ) ) ) { wp_die( 'Permesso negato.' ); }
         if ( ! $vz || $vz['stato'] !== 'chiusa' ) { wp_die( 'Verbale disponibile solo per votazioni chiuse.' ); }
         $pdf = self::generate_pdf( $vz );
         if ( $pdf instanceof \WP_Error ) { wp_die( esc_html( $pdf->get_error_message() ) ); }
@@ -410,10 +451,17 @@ class Votazioni {
 
     // --- Render ------------------------------------------------------------
 
-    public static function render(): string {
+    public static function render( $atts = [] ): string {
         self::auto_transition();
+        $atts = shortcode_atts( [ 'ambito' => 'assemblea' ], (array) $atts, 'gfoss_votazioni' );
+        $amb  = self::norm_amb( (string) $atts['ambito'] );
+        $psc  = $amb === 'psc';
 
-        if ( ! is_user_logged_in() || ( ! gfoss_members_is_socio( get_current_user_id() ) && ! self::can_manage() ) ) {
+        if ( ! self::can_view( $amb ) ) {
+            if ( $psc ) {
+                $deny = Qgis::gate( true );
+                return $deny !== '' ? $deny : '<div class="gf-card gf-card--warn">Sezione riservata al PSC di QGIS Italia.</div>';
+            }
             return '<div class="gf-card gf-card--warn">Sezione riservata ai soci. <a href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Accedi</a>.</div>';
         }
         $uid    = get_current_user_id();
@@ -422,7 +470,9 @@ class Votazioni {
 
         ob_start();
         echo '<div class="gf-area gf-vol">';
-        echo '<header class="gf-area__head"><div><p class="gf-area__eyebrow">Assemblea</p><h1 class="gf-area__title">Votazioni</h1><p class="gf-area__sub">Esprimi il tuo voto sulle votazioni aperte. Il peso tiene conto delle deleghe.</p></div></header>';
+        echo $psc
+            ? '<header class="gf-area__head"><div><p class="gf-area__eyebrow">QGIS Italia</p><h1 class="gf-area__title">Votazioni del PSC</h1><p class="gf-area__sub">Votano i membri del PSC in regola con la quota, un voto ciascuno.</p></div></header>'
+            : '<header class="gf-area__head"><div><p class="gf-area__eyebrow">Assemblea</p><h1 class="gf-area__title">Votazioni</h1><p class="gf-area__sub">Esprimi il tuo voto sulle votazioni aperte. Il peso tiene conto delle deleghe.</p></div></header>';
 
         // Condivisione pagina via QR.
         $page_url = get_permalink() ?: home_url( '/area-soci/votazioni/' );
@@ -438,7 +488,7 @@ class Votazioni {
             . 'function gfVoteConfirm(f){var bi=f.querySelector(\'input[name="bianca"]\');var sel=[];if(bi&&bi.checked){sel=["Scheda bianca"];}else{f.querySelectorAll(\'input[name="opzione"]:checked, input[name="opzione[]"]:checked\').forEach(function(x){var l=x.closest("label");sel.push((l?l.innerText:x.value).trim());});}if(!sel.length){window.alert("Seleziona almeno un\\u0027opzione oppure la scheda bianca.");return false;}return window.confirm("Stai per votare:\\n- "+sel.join("\\n- ")+"\\n\\nConfermi? Il voto non sarà modificabile.");}'
             . 'function gfBianca(cb){var f=cb.form;f.querySelectorAll(\'input[name="opzione"],input[name="opzione[]"]\').forEach(function(x){x.disabled=cb.checked;if(cb.checked)x.checked=false;});}</script>';
 
-        $all = self::all();
+        $all = self::all( $amb );
 
         // Ricevute appena emesse (una per votazione).
         foreach ( $all as $vz ) {
@@ -502,7 +552,7 @@ class Votazioni {
             echo '</section>';
         }
 
-        if ( self::can_manage() ) { echo self::render_admin( $all, $action ); }
+        if ( self::can_manage( $amb ) ) { echo self::render_admin( $all, $action, $amb ); }
 
         echo '</div>';
         return (string) ob_get_clean();
@@ -569,21 +619,22 @@ class Votazioni {
         return $h . '</article>';
     }
 
-    private static function render_admin( array $all, string $action ): string {
-        $convs = class_exists( __NAMESPACE__ . '\\Convocazioni' )
+    private static function render_admin( array $all, string $action, string $amb = 'assemblea' ): string {
+        $psc   = $amb === 'psc';
+        $convs = ( ! $psc && class_exists( __NAMESPACE__ . '\\Convocazioni' ) )
             ? get_posts( [ 'post_type' => Convocazioni::CPT, 'numberposts' => 100, 'post_status' => 'publish' ] ) : [];
 
         $edit = (int) ( $_GET['voto_edit'] ?? 0 );
         $ev   = $edit ? self::get( $edit ) : null;
-        if ( $ev && $ev['stato'] !== 'bozza' ) { $ev = null; }
+        if ( $ev && ( $ev['stato'] !== 'bozza' || self::amb( $ev ) !== $amb ) ) { $ev = null; }
         $ev_opz = $ev ? implode( "\n", self::options( $ev ) ) : '';
         $dtv    = static fn( $v ) => $v ? esc_attr( str_replace( ' ', 'T', substr( (string) $v, 0, 16 ) ) ) : '';
 
         ob_start();
-        echo '<section class="gf-card" id="voto-admin"><h2 style="margin-top:0">Gestione votazioni (direttivo)</h2>';
+        echo '<section class="gf-card" id="voto-admin"><h2 style="margin-top:0">' . ( $psc ? 'Gestione votazioni (PSC)' : 'Gestione votazioni (direttivo)' ) . '</h2>';
 
         echo '<form method="post" action="' . $action . '" class="gf-form" style="margin-bottom:1.2rem">' . wp_nonce_field( 'gfoss_voto', '_wpnonce', true, false );
-        echo '<input type="hidden" name="action" value="' . ( $ev ? 'gfoss_voto_edit' : 'gfoss_voto_create' ) . '">';
+        echo '<input type="hidden" name="action" value="' . ( $ev ? 'gfoss_voto_edit' : 'gfoss_voto_create' ) . '"><input type="hidden" name="ambito" value="' . esc_attr( $amb ) . '">';
         if ( $ev ) { echo '<input type="hidden" name="id" value="' . (int) $ev['id'] . '">'; }
         echo '<h3 style="margin:.2rem 0 .7rem">' . ( $ev ? 'Modifica votazione (bozza)' : 'Nuova votazione' ) . '</h3><div class="gf-grid">';
         echo '<label class="gf-field gf-col-2"><span class="gf-field__lbl">Quesito / titolo *</span><input type="text" name="titolo" value="' . ( $ev ? esc_attr( $ev['titolo'] ) : '' ) . '" required></label>';
@@ -591,9 +642,11 @@ class Votazioni {
         echo '<label class="gf-field"><span class="gf-field__lbl">Tipo</span><select name="tipo"><option value="palese" ' . selected( $ev['tipo'] ?? '', 'palese', false ) . '>Palese (delibera)</option><option value="segreto" ' . selected( $ev['tipo'] ?? '', 'segreto', false ) . '>Segreto (elezione)</option></select></label>';
         echo '<label class="gf-field"><span class="gf-field__lbl">Preferenze esprimibili</span><input type="number" name="max_scelte" min="1" value="' . ( $ev ? (int) $ev['max_scelte'] : 1 ) . '"><small class="gf-muted">1 = scelta singola. Per il Consiglio: n. seggi.</small></label>';
         echo '<label class="gf-field"><span class="gf-field__lbl">Quorum (% elettorato)</span><input type="number" name="quorum" min="0" max="100" value="' . ( $ev ? (int) $ev['quorum'] : 0 ) . '"><small class="gf-muted">0 = nessun quorum.</small></label>';
-        echo '<label class="gf-field"><span class="gf-field__lbl">Convocazione</span><select name="convocazione_id"><option value="">— nessuna —</option>';
-        foreach ( $convs as $c ) { echo '<option value="' . (int) $c->ID . '" ' . selected( (int) ( $ev['convocazione_id'] ?? 0 ), (int) $c->ID, false ) . '>' . esc_html( $c->post_title ) . '</option>'; }
-        echo '</select></label>';
+        if ( ! $psc ) {
+            echo '<label class="gf-field"><span class="gf-field__lbl">Convocazione</span><select name="convocazione_id"><option value="">— nessuna —</option>';
+            foreach ( $convs as $c ) { echo '<option value="' . (int) $c->ID . '" ' . selected( (int) ( $ev['convocazione_id'] ?? 0 ), (int) $c->ID, false ) . '>' . esc_html( $c->post_title ) . '</option>'; }
+            echo '</select></label>';
+        }
         echo '<label class="gf-field"><span class="gf-field__lbl">Apertura programmata</span><input type="datetime-local" name="apertura_prog" value="' . ( $ev ? $dtv( $ev['apertura_prog'] ) : '' ) . '"><small class="gf-muted">Ora italiana (' . esc_html( wp_timezone_string() ) . '). Vuoto = apertura manuale.</small></label>';
         echo '<label class="gf-field"><span class="gf-field__lbl">Chiusura programmata</span><input type="datetime-local" name="chiusura_prog" value="' . ( $ev ? $dtv( $ev['chiusura_prog'] ) : '' ) . '"><small class="gf-muted">Vuoto = chiusura manuale.</small></label>';
         echo '<label class="gf-field gf-col-2"><span class="gf-field__lbl">Opzioni / candidati (una per riga)</span><textarea name="opzioni" rows="4" placeholder="Favorevole&#10;Contrario&#10;Astenuto">' . esc_textarea( $ev_opz ) . '</textarea><small class="gf-muted">Vuoto = Favorevole/Contrario/Astenuto. Per le elezioni: i nomi dei candidati, uno per riga.</small></label>';
@@ -653,7 +706,7 @@ class Votazioni {
         $html = '<style>body{font-family:sans-serif;color:#10242f;font-size:11pt}h1{font-size:14pt;color:#1A6FA0}
             table{width:100%;border-collapse:collapse;margin:8px 0} td,th{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left}
             .meta{color:#4A5C6A;font-size:9.5pt}.sign{margin-top:34px}.sign td{border:0;padding-top:26px;border-top:1px solid #333;text-align:center;color:#4A5C6A;font-size:9pt}</style>';
-        $html .= '<h1>Verbale di votazione</h1>';
+        $html .= '<h1>Verbale di votazione' . ( self::amb( $vz ) === 'psc' ? ' del PSC di QGIS Italia' : '' ) . '</h1>';
         $html .= '<p><strong>' . $e( $vz['titolo'] ) . '</strong><br><span class="meta">' . $e( $modo ) . ' · voto ' . $e( $vz['tipo'] ) . ( $conv ? ' · ' . $e( $conv ) : '' ) . ' · chiusa il ' . $e( $when ) . '</span></p>';
         if ( $vz['descrizione'] ) { $html .= '<p>' . nl2br( $e( $vz['descrizione'] ) ) . '</p>'; }
         $html .= '<p class="meta">Votanti: ' . (int) $res['turnout'] . ' · preferenze pesate: ' . (int) $res['tot_peso'] . ' · schede bianche: ' . (int) $res['bianche'] . '</p>';
@@ -664,7 +717,9 @@ class Votazioni {
         }
         $html .= '<table><thead><tr><th>' . ( $max > 1 ? 'Candidato' : 'Opzione' ) . '</th><th style="text-align:right">Voti (pesati)</th></tr></thead><tbody>' . $righe . '</tbody></table>';
         if ( $vz['hash_urna'] ) { $html .= '<p class="meta">Impronta urna (SHA-256): ' . $e( $vz['hash_urna'] ) . '</p>'; }
-        $html .= '<table class="sign"><tr><td>Il Segretario</td><td>Il Presidente</td></tr></table>';
+        $html .= self::amb( $vz ) === 'psc'
+            ? '<table class="sign"><tr><td>Per il PSC di QGIS Italia</td><td>Visto, il Presidente di GFOSS.it APS</td></tr></table>'
+            : '<table class="sign"><tr><td>Il Segretario</td><td>Il Presidente</td></tr></table>';
 
         try {
             $tmp = WP_CONTENT_DIR . '/uploads/gfoss-tmp';

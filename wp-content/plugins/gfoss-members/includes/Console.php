@@ -96,6 +96,11 @@ class Console {
         if ( $comun && current_user_can( Roles::CAP_MANAGE_SOCI ) ) {
             $tools[] = [ $comun, '📣', 'Comunicazioni ai soci', 'Invia avvisi via email ai soci.' ];
         }
+        // QGIS Italia: la composizione del PSC la decide il Direttivo.
+        $qgis_membri = Qgis::page_url( 'membri' );
+        if ( $qgis_membri && Qgis::can_set_psc() ) {
+            $tools[] = [ $qgis_membri, '🌿', 'QGIS Italia · membri e PSC', 'Chi fa parte del gruppo e chi siede nel PSC.' ];
+        }
 
         $kpis = [
             [ $in_regola,    'Soci in regola ' . $year, '#5DA34D' ],

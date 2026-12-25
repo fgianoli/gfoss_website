@@ -43,6 +43,8 @@ class Roles {
             'gfoss_revisore'      => 'Revisore',
             'gfoss_comunicazione' => 'Comunicazione',
             'gfoss_segreteria'    => 'Segreteria',
+            Qgis::ROLE_MEMBER     => 'Membro QGIS Italia',
+            Qgis::ROLE_PSC        => 'PSC QGIS Italia',
         ];
     }
 
@@ -79,10 +81,14 @@ class Roles {
         self::upsert_role( 'gfoss_segreteria',    __( 'Segreteria', 'gfoss-members' ),     $caps_segreteria );
         self::upsert_role( 'gfoss_archiviato',    __( 'Socio archiviato', 'gfoss-members' ), [ 'read' => true ] );
 
+        // QGIS Italia: ruoli aggiuntivi da cumulare a quello di socio (vedi Qgis).
+        self::upsert_role( Qgis::ROLE_MEMBER, __( 'Membro QGIS Italia', 'gfoss-members' ), Qgis::caps_member() );
+        self::upsert_role( Qgis::ROLE_PSC,    __( 'PSC QGIS Italia', 'gfoss-members' ),    Qgis::caps_psc() );
+
         // Administrator ottiene tutto.
         $admin = get_role( 'administrator' );
         if ( $admin ) {
-            foreach ( array_keys( array_merge( $caps_consigliere, $caps_tesoriere, $caps_presidente, $caps_comunicazione ) ) as $cap ) {
+            foreach ( array_keys( array_merge( $caps_consigliere, $caps_tesoriere, $caps_presidente, $caps_comunicazione, Qgis::caps_psc() ) ) as $cap ) {
                 $admin->add_cap( $cap );
             }
         }

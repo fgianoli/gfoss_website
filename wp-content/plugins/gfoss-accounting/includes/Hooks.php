@@ -32,12 +32,15 @@ class Hooks {
         }
 
         $title = get_the_title( $progetto_id ) ?: ( 'Progetto #' . $progetto_id );
+        // Le campagne di QGIS Italia hanno una categoria propria, così la loro
+        // raccolta si rendiconta a parte (stessa sezione C del rendiconto).
+        $qgis = get_post_meta( $progetto_id, '_gf_pr_ambito', true ) === 'qgis';
         Movement::create( [
             'data'           => $data ?: current_time( 'Y-m-d' ),
             'tipo'           => 'entrata',
-            'categoria_slug' => 'raccolta_fondi',
+            'categoria_slug' => $qgis ? 'raccolta_fondi_qgis' : 'raccolta_fondi',
             'importo'        => $importo,
-            'descrizione'    => 'Donazione — ' . $title,
+            'descrizione'    => ( $qgis ? 'Donazione QGIS Italia — ' : 'Donazione — ' ) . $title,
             'donazione_id'   => $don_id,
             'metodo'         => $metodo,
             'note'           => ( $txn ? "txn: {$txn} · " : '' ) . 'donazione #' . $don_id,

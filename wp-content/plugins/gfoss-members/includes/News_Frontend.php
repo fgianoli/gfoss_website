@@ -6,7 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 /**
  * Console front-end per scrivere le News del sito (riservata a chi pubblica:
  * Comunicazione, consiglieri, presidente, segreteria, admin).
- * Shortcode [gfoss_scrivi_news].
+ * Shortcode [gfoss_scrivi_news]. Con tipo="qgis" scrive le News QGIS Italia
+ * (CPT Qgis::NEWS_CPT) ed è riservata al PSC.
  */
 class News_Frontend {
 
@@ -16,22 +17,34 @@ class News_Frontend {
         add_action( 'admin_post_gfoss_news_delete', [ __CLASS__, 'handle_delete' ] );
     }
 
-    private static function can(): bool {
-        return is_user_logged_in() && current_user_can( 'publish_posts' );
+    private static function can( bool $qgis = false ): bool {
+        if ( ! is_user_logged_in() ) { return false; }
+        return $qgis ? Qgis::can_manage() : current_user_can( 'publish_posts' );
+    }
+
+    /** Console da cui arriva il form: true per le News QGIS Italia. */
+    private static function posted_qgis(): bool {
+        return sanitize_key( (string) ( $_POST['tipo'] ?? '' ) ) === Qgis::AMBITO;
+    }
+
+    private static function post_type( bool $qgis ): string {
+        return $qgis ? Qgis::NEWS_CPT : 'post';
     }
 
     public static function handle_save(): void {
-        if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
+        $qgis = self::posted_qgis();
+        $pt   = self::post_type( $qgis );
+        if ( ! self::can( $qgis ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_news' );
         $id    = (int) ( $_POST['news_id'] ?? 0 );
         $title = sanitize_text_field( wp_unslash( $_POST['titolo'] ?? '' ) );
         $body  = wp_kses_post( wp_unslash( $_POST['contenuto'] ?? '' ) );
         if ( $title === '' ) { self::back( 'err' ); }
 
-        $arr = [ 'post_type' => 'post', 'post_status' => 'publish', 'post_title' => $title, 'post_content' => $body ];
+        $arr = [ 'post_type' => $pt, 'post_status' => 'publish', 'post_title' => $title, 'post_content' => $body ];
         if ( $id ) {
             // Solo articoli (news) che l'utente può modificare: mai pagine o altri tipi.
-            $arr['ID'] = Post_Guard::require( $id, 'post', 'edit_post' )->ID;
+            $arr['ID'] = Post_Guard::require( $id, $pt, 'edit_post' )->ID;
             wp_update_post( $arr );
         } else {
             wp_insert_post( $arr );
@@ -40,9 +53,10 @@ class News_Frontend {
     }
 
     public static function handle_delete(): void {
-        if ( ! self::can() ) { wp_die( 'Permesso negato.' ); }
+        $qgis = self::posted_qgis();
+        if ( ! self::can( $qgis ) ) { wp_die( 'Permesso negato.' ); }
         check_admin_referer( 'gfoss_news' );
-        $post = Post_Guard::require( (int) ( $_POST['news_id'] ?? 0 ), 'post', 'delete_post' );
+        $post = Post_Guard::require( (int) ( $_POST['news_id'] ?? 0 ), self::post_type( $qgis ), 'delete_post' );
         wp_trash_post( $post->ID );
         self::back( 'deleted' );
     }
@@ -53,19 +67,23 @@ class News_Frontend {
         exit;
     }
 
-    public static function render(): string {
-        if ( ! self::can() ) {
-            return '<div class="gf-card gf-card--warn">Sezione riservata a chi pubblica le News (Comunicazione/Direttivo).</div>';
+    public static function render( $atts = [] ): string {
+        $atts = shortcode_atts( [ 'tipo' => '' ], (array) $atts, 'gfoss_scrivi_news' );
+        $qgis = $atts['tipo'] === Qgis::AMBITO;
+        $pt   = self::post_type( $qgis );
+        if ( ! self::can( $qgis ) ) {
+            return '<div class="gf-card gf-card--warn">' . ( $qgis ? 'Sezione riservata al PSC di QGIS Italia.' : 'Sezione riservata a chi pubblica le News (Comunicazione/Direttivo).' ) . '</div>';
         }
         $action = esc_url( admin_url( 'admin-post.php' ) );
-        $nonce  = wp_nonce_field( 'gfoss_news', '_wpnonce', true, false );
+        // Il campo tipo dice agli handler in quale sezione scrivere.
+        $nonce  = wp_nonce_field( 'gfoss_news', '_wpnonce', true, false ) . '<input type="hidden" name="tipo" value="' . ( $qgis ? Qgis::AMBITO : '' ) . '">';
         $msg    = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
         $edit   = (int) ( $_GET['news_edit'] ?? 0 );
-        $ed     = Post_Guard::find( $edit, 'post', 'edit_post' );
+        $ed     = Post_Guard::find( $edit, $pt, 'edit_post' );
 
         ob_start();
         echo '<div class="gf-area gf-vol">';
-        echo '<header class="gf-area__head"><div><p class="gf-area__eyebrow">Comunicazione</p><h1 class="gf-area__title">Scrivi una News</h1><p class="gf-area__sub">Pubblica una notizia sul sito senza passare dal backend.</p></div></header>';
+        echo '<header class="gf-area__head"><div><p class="gf-area__eyebrow">' . ( $qgis ? 'QGIS Italia · PSC' : 'Comunicazione' ) . '</p><h1 class="gf-area__title">' . ( $qgis ? 'Scrivi una News QGIS Italia' : 'Scrivi una News' ) . '</h1><p class="gf-area__sub">' . ( $qgis ? 'La notizia esce nella sezione News di QGIS Italia.' : 'Pubblica una notizia sul sito senza passare dal backend.' ) . '</p></div></header>';
 
         $notes = [ 'saved' => [ 'success', 'News pubblicata.' ], 'deleted' => [ 'success', 'News spostata nel cestino.' ], 'err' => [ 'warn', 'Il titolo è obbligatorio.' ] ];
         if ( isset( $notes[ $msg ] ) ) { echo '<div class="gf-card gf-card--' . esc_attr( $notes[ $msg ][0] ) . '">' . esc_html( $notes[ $msg ][1] ) . '</div>'; }
@@ -89,7 +107,7 @@ class News_Frontend {
         if ( $ed ) { echo ' <a class="gf-btn gf-btn--ghost" href="' . esc_url( remove_query_arg( [ 'news_edit', 'msg' ] ) ) . '">Annulla</a>'; }
         echo '</p></form></section>';
 
-        $posts = get_posts( [ 'post_type' => 'post', 'numberposts' => 15, 'post_status' => [ 'publish', 'draft' ] ] );
+        $posts = get_posts( [ 'post_type' => $pt, 'numberposts' => 15, 'post_status' => [ 'publish', 'draft' ] ] );
         echo '<section class="gf-card"><h2 style="margin-top:0">Ultime News</h2>';
         if ( ! $posts ) {
             echo '<p class="gf-muted">Nessuna news pubblicata.</p>';
