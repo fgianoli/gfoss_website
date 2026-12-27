@@ -54,7 +54,8 @@ class Rinnovo {
 
     /** Termine in forma leggibile, es. "31 marzo 2027". */
     public static function termine_label( int $anno ): string {
-        return wp_date( 'j F Y', self::termine_ts( $anno ) );
+        // Mese in minuscolo, come si scrive in italiano (wp_date lo restituisce maiuscolo).
+        return mb_strtolower( wp_date( 'j F Y', self::termine_ts( $anno ) ) );
     }
 
     /** Giorni interi che mancano a un termine (0 se è oggi o già passato). */

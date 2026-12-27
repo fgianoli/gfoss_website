@@ -423,7 +423,7 @@ class Area_Personale {
         $anno    = (int) $rinnovo['anno'];
         $termine = esc_html( Rinnovo::termine_label( (int) wp_date( 'Y', $rinnovo['termine'] ) ) );
         $bottone = static function () use ( $user, $anno ): string {
-            return '<p><a class="gf-btn gf-btn--orange gf-btn--lg" href="' . esc_url( Rinnovo::paypal_url( (int) $user->ID, $anno ) ) . '">'
+            return '<p><a class="gf-btn gf-btn--orange" href="' . esc_url( Rinnovo::paypal_url( (int) $user->ID, $anno ) ) . '">'
                  . 'Rinnova la quota di iscrizione ' . $anno . ' con PayPal</a></p>'
                  . '<p>Preferisci il bonifico? Trovi IBAN e causale nella scheda «Quota associativa» qui sotto.</p>';
         };
@@ -455,7 +455,7 @@ class Area_Personale {
     /** Pulsante PayPal + dati per il bonifico per la quota di $anno (scheda «Quota associativa»). */
     private static function blocco_pagamento( \WP_User $user, int $anno ): string {
         $iban = defined( 'GFOSS_ASSOC_IBAN' ) ? GFOSS_ASSOC_IBAN : '';
-        return '<p><a class="gf-btn gf-btn--orange gf-btn--lg" href="' . esc_url( Rinnovo::paypal_url( (int) $user->ID, $anno ) ) . '">Rinnova la quota di iscrizione con PayPal</a></p>'
+        return '<p><a class="gf-btn gf-btn--orange" href="' . esc_url( Rinnovo::paypal_url( (int) $user->ID, $anno ) ) . '">Rinnova con PayPal</a></p>'
              . '<details class="gf-muted">'
              . '<summary>Preferisci il bonifico?</summary>'
              . '<p>IBAN <code>' . esc_html( $iban ) . '</code><br>'
