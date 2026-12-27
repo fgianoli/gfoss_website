@@ -17,6 +17,9 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  */
 class Paypal {
 
+    /** Tolleranza sul termine di rinnovo: la notifica IPN può arrivare in ritardo. */
+    private const RENEWAL_GRACE = 3 * DAY_IN_SECONDS;
+
     public static function init(): void {
         add_action( 'rest_api_init', [ __CLASS__, 'register_routes' ] );
     }
@@ -131,6 +134,22 @@ class Paypal {
                 $user_id = (int) $parts[1];
                 $year    = (int) $parts[2];
                 if ( $user_id && $year ) {
+                    // Fuori dai termini (socio decaduto, anno non ancora aperto): il
+                    // denaro è arrivato ma la quota non si registra da sola. Decide il CD
+                    // se trattarlo come nuova iscrizione o rimborsarlo.
+                    if ( ! Rinnovo::accetta_pagamento( $user_id, $year, self::RENEWAL_GRACE ) ) {
+                        $u = get_userdata( $user_id );
+                        self::log( 'IPN: renewal fuori termine', [ 'user' => $user_id, 'year' => $year, 'txn' => $txn_id ] );
+                        Email::cd_alert( 'PayPal: rinnovo fuori termine', [
+                            'Socio: ' . ( $u ? $u->display_name . ' (' . $u->user_email . ')' : '#' . $user_id ),
+                            'Quota anno: ' . $year,
+                            'Importo: ' . number_format_i18n( $amount, 2 ) . ' €',
+                            'Transazione: ' . $txn_id,
+                            'La quota NON è stata registrata: il termine per il rinnovo è scaduto o il socio è archiviato.',
+                            'Gestire come nuova iscrizione oppure rimborsare il pagamento.',
+                        ] );
+                        return new \WP_REST_Response( 'ok', 200 );
+                    }
                     // Importo effettivo: il socio può aver versato più della quota standard.
                     Quote::mark_paid( $user_id, $year, 'paypal', $txn_id, 'IPN PayPal', round( $amount, 2 ) );
                     // Solo per i rinnovi (non i nuovi iscritti) assegniamo subito il numero ricevuta.

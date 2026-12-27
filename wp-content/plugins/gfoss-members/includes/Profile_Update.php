@@ -64,6 +64,12 @@ class Profile_Update {
 
         update_user_meta( $user_id, 'gf_volontario', empty( $_POST['gf_volontario'] ) ? '0' : '1' );
 
+        // Promemoria email di rinnovo quota (attivi salvo scelta contraria). Il campo
+        // "presente" evita di disiscrivere chi invia un form privo della casella.
+        if ( ! empty( $_POST['gf_promemoria_quota_presente'] ) ) {
+            Rinnovo::set_promemoria( $user_id, ! empty( $_POST['gf_promemoria_quota'] ) );
+        }
+
         // Consenso mappa soci (opt-in) + geocodifica città.
         update_user_meta( $user_id, 'gf_mappa_consenso', empty( $_POST['gf_mappa_consenso'] ) ? '0' : '1' );
         if ( class_exists( __NAMESPACE__ . '\\Mappa_Soci' ) ) {

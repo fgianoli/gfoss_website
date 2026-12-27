@@ -68,7 +68,9 @@ class Submission {
 
         // Email + CF già usati da un socio attivo o da una candidatura in corso?
         if ( ! $errors && ! empty( $clean['email'] ) ) {
-            if ( get_user_by( 'email', $clean['email'] ) ) {
+            // L'ex socio decaduto o archiviato rientra proprio con una nuova domanda.
+            $esistente = get_user_by( 'email', $clean['email'] );
+            if ( $esistente && ! Rinnovo::puo_reiscriversi( (int) $esistente->ID ) ) {
                 $errors['email'] = "Esiste già un account associato a questa email. Se sei un socio, accedi all'area riservata.";
             } elseif ( Candidatura::find_by_email_pending( $clean['email'] ) ) {
                 $errors['email'] = 'Esiste già una domanda in corso con questa email. Controlla la tua casella.';

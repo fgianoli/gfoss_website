@@ -34,11 +34,19 @@ class Archivio {
         return $max;
     }
 
-    /** Decaduto: non in regola e oltre il 31 marzo dell'anno dopo l'ultima quota. */
-    public static function is_lapsed( int $uid ): bool {
+    /**
+     * Decaduto: non in regola e oltre il termine di rinnovo (Rinnovo::termine_ts,
+     * 31 marzo) dell'anno dopo l'ultima quota.
+     *
+     * $now permette di valutare la decadenza a un istante diverso da adesso
+     * (es. il listener PayPal, che tollera qualche giorno di ritardo della notifica).
+     */
+    public static function is_lapsed( int $uid, ?int $now = null ): bool {
         if ( self::is_archived( $uid ) ) { return false; }
-        $cy = (int) gmdate( 'Y' );
-        if ( in_array( Quote::status_for( $uid, $cy ), [ 'paid', 'expiring' ], true ) ) { return false; }
+        $now   = $now ?? time();
+        $cy    = (int) wp_date( 'Y', $now );
+        $quota = Quote::get( $uid, $cy );
+        if ( $quota && $quota['stato'] === 'paid' ) { return false; }
 
         $base = self::last_paid_year( $uid );
         if ( $base <= 0 ) {
@@ -47,8 +55,7 @@ class Archivio {
             $base = (int) substr( (string) get_user_meta( $uid, 'gf_data_ammissione', true ), 0, 4 );
             if ( $base <= 0 ) { return false; }
         }
-        $grace_end = mktime( 23, 59, 59, 3, 31, $base + 1 ); // 31 marzo dell'anno successivo
-        return time() > $grace_end;
+        return $now > Rinnovo::termine_ts( $base + 1 ); // termine dell'anno successivo
     }
 
     /** Soci attivi che risultano decaduti (candidati all'archiviazione). */
@@ -82,6 +89,20 @@ class Archivio {
         delete_user_meta( $uid, self::META_DATE );
         delete_user_meta( $uid, self::META_ROLES );
         Gis::resume_user( $uid );    // riattiva solo se di nuovo in regola
+    }
+
+    /**
+     * Rientro di un ex socio archiviato tramite nuova domanda di iscrizione:
+     * torna socio semplice. Le cariche che aveva prima NON vengono ripristinate
+     * (a differenza di reactivate), perché è una nuova ammissione.
+     */
+    public static function readmit( int $uid ): void {
+        $u = get_userdata( $uid );
+        if ( ! $u ) { return; }
+        $u->set_role( 'gfoss_socio' );
+        delete_user_meta( $uid, self::META_FLAG );
+        delete_user_meta( $uid, self::META_DATE );
+        delete_user_meta( $uid, self::META_ROLES );
     }
 
     /** Eliminazione completa: dati personali, quote, candidature, account. */

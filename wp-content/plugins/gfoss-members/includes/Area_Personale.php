@@ -50,10 +50,15 @@ class Area_Personale {
 
         $user = wp_get_current_user();
         if ( ! gfoss_members_is_socio( $user->ID ) && ! current_user_can( Roles::CAP_VIEW_OWN_QUOTA ) ) {
+            // Ex socio archiviato: gli si spiega come rientrare.
+            if ( Archivio::is_archived( (int) $user->ID ) ) {
+                return self::avviso_rinnovo( $user, Rinnovo::stato( (int) $user->ID ) );
+            }
             return '<div class="gf-card gf-card--warn">Il tuo account non è ancora associato a un profilo socio. Contatta <a href="mailto:info@gfoss.it">info@gfoss.it</a>.</div>';
         }
 
-        $year      = (int) gmdate( 'Y' );
+        $year      = (int) wp_date( 'Y' );
+        $rinnovo   = Rinnovo::stato( (int) $user->ID ); // calendario del rinnovo per questo socio
         $status    = Quote::status_for( $user->ID, $year );
         $storico   = Quote::for_user( $user->ID );
         $msg       = sanitize_key( (string) ( $_GET['msg'] ?? '' ) );
@@ -90,6 +95,8 @@ class Area_Personale {
             <?php elseif ( $msg === 'gis_unconfigured' ) : ?>
                 <div class="gf-card gf-card--warn">Il servizio GIS non è ancora configurato. Riprova più tardi.</div>
             <?php endif; ?>
+
+            <?php echo self::avviso_rinnovo( $user, $rinnovo ); // markup già escapato internamente ?>
 
             <div class="gf-area__grid">
 
@@ -195,19 +202,27 @@ class Area_Personale {
                 <!-- QUOTA / RINNOVO ----------------------------------- -->
                 <section class="gf-area__card">
                     <header class="gf-area__card-head"><h2>Quota associativa <?php echo esc_html( (string) $year ); ?></h2></header>
-                    <?php if ( $status === 'paid' ) : ?>
-                        <p>Quota di <strong><?php echo esc_html( number_format_i18n( Quote::default_amount(), 2 ) ); ?> €</strong> regolarmente versata. Puoi votare in assemblea ✓</p>
-                    <?php elseif ( $status === 'expiring' ) : ?>
-                        <p>Sei in regola per il <?php echo esc_html( (string) $year ); ?>. Il rinnovo per il <?php echo esc_html( (string) ( $year + 1 ) ); ?> sarà disponibile a partire da gennaio.</p>
-                    <?php else : ?>
-                        <p>Quota <?php echo esc_html( (string) $year ); ?>: <strong><?php echo esc_html( number_format_i18n( Quote::default_amount(), 2 ) ); ?> €</strong></p>
-                        <p><a class="gf-btn gf-btn--orange gf-btn--lg" href="<?php echo esc_url( Rinnovo::paypal_url( $user->ID, $year ) ); ?>">Rinnova ora con PayPal</a></p>
-                        <details class="gf-muted">
-                            <summary>Preferisci il bonifico?</summary>
-                            <p>IBAN <code><?php echo esc_html( defined( 'GFOSS_ASSOC_IBAN' ) ? GFOSS_ASSOC_IBAN : '' ); ?></code><br>
-                            Beneficiario: <em>Associazione Italiana per l'Informazione Geografica Libera</em><br>
-                            Causale: <code>Rinnovo iscrizione anno <?php echo esc_html( (string) $year ); ?> — <?php echo esc_html( $user->display_name ); ?></code></p>
-                        </details>
+                    <?php
+                    $importo_lbl = number_format_i18n( Quote::default_amount(), 2 );
+                    $anno_rin    = (int) $rinnovo['anno'];                       // anno della quota da rinnovare
+                    $termine_lbl = Rinnovo::termine_label( (int) wp_date( 'Y', $rinnovo['termine'] ) );
+                    ?>
+                    <?php if ( $rinnovo['codice'] === 'in_regola' ) : ?>
+                        <p>Quota di <strong><?php echo esc_html( $importo_lbl ); ?> €</strong> regolarmente versata. Puoi votare in assemblea ✓</p>
+                        <p class="gf-muted">Il rinnovo per il <?php echo esc_html( (string) ( $year + 1 ) ); ?> si apre il 1° dicembre <?php echo esc_html( (string) $year ); ?> e va fatto entro il <?php echo esc_html( $termine_lbl ); ?>.</p>
+                    <?php elseif ( $rinnovo['codice'] === 'rinnovato' ) : ?>
+                        <p>Sei in regola per il <?php echo esc_html( (string) $year ); ?> e hai già versato la quota <strong><?php echo esc_html( (string) $anno_rin ); ?></strong>, valida dal 1° gennaio <?php echo esc_html( (string) $anno_rin ); ?> ✓</p>
+                    <?php elseif ( $rinnovo['codice'] === 'anticipo' ) : ?>
+                        <p>Sei in regola per il <?php echo esc_html( (string) $year ); ?>. Puoi già rinnovare per il <strong><?php echo esc_html( (string) $anno_rin ); ?></strong>: la quota di <strong><?php echo esc_html( $importo_lbl ); ?> €</strong> sarà valida dal 1° gennaio <?php echo esc_html( (string) $anno_rin ); ?>.</p>
+                        <?php echo self::blocco_pagamento( $user, $anno_rin ); ?>
+                        <p class="gf-muted">Termine per il rinnovo: <?php echo esc_html( $termine_lbl ); ?>. Oltre tale data si perde la qualifica di socio.</p>
+                    <?php elseif ( $rinnovo['codice'] === 'da_pagare' ) : ?>
+                        <p>Quota <?php echo esc_html( (string) $anno_rin ); ?>: <strong><?php echo esc_html( $importo_lbl ); ?> €</strong>, da versare entro il <strong><?php echo esc_html( $termine_lbl ); ?></strong>.</p>
+                        <?php echo self::blocco_pagamento( $user, $anno_rin ); ?>
+                        <p class="gf-muted">Oltre il termine si perde la qualifica di socio e per rientrare serve una nuova domanda di iscrizione.</p>
+                    <?php else : // decaduto ?>
+                        <p>Il termine per il rinnovo è scaduto e la qualifica di socio è decaduta. Il rinnovo non è più possibile da qui.</p>
+                        <p><a class="gf-btn gf-btn--primary" href="<?php echo esc_url( gfoss_members_iscrizione_url() ); ?>">Presenta una nuova domanda di iscrizione</a></p>
                     <?php endif; ?>
 
                     <h3>Storico</h3>
@@ -374,6 +389,12 @@ class Area_Personale {
                                 <input type="checkbox" name="gf_mappa_consenso" value="1" <?php checked( get_user_meta( $user->ID, 'gf_mappa_consenso', true ), '1' ); ?>>
                                 Localizzami nella mappa dei soci (mostra nome, città e competenze agli altri soci)
                             </label>
+                            <?php // Promemoria rinnovo: il campo nascosto segnala a Profile_Update che la casella è nel form. ?>
+                            <input type="hidden" name="gf_promemoria_quota_presente" value="1">
+                            <label class="gf-check gf-col-2">
+                                <input type="checkbox" name="gf_promemoria_quota" value="1" <?php checked( Rinnovo::promemoria_attivi( (int) $user->ID ) ); ?>>
+                                Inviami i promemoria email per il rinnovo della quota (da gennaio a fine marzo, solo finché non ho rinnovato)
+                            </label>
                         </div>
 
                         <p class="gf-actions">
@@ -389,6 +410,58 @@ class Area_Personale {
         </div>
         <?php
         return ob_get_clean();
+    }
+
+    /**
+     * Avviso sul rinnovo in testa all'area soci, ben visibile su ogni profilo
+     * quando c'è qualcosa da fare: quota da versare, rinnovo anticipato aperto
+     * oppure qualifica decaduta. Vuoto se il socio è a posto.
+     *
+     * @param array{codice:string,anno:int,termine:int} $rinnovo esito di Rinnovo::stato()
+     */
+    private static function avviso_rinnovo( \WP_User $user, array $rinnovo ): string {
+        $anno    = (int) $rinnovo['anno'];
+        $termine = esc_html( Rinnovo::termine_label( (int) wp_date( 'Y', $rinnovo['termine'] ) ) );
+        $bottone = static function () use ( $user, $anno ): string {
+            return '<p><a class="gf-btn gf-btn--orange gf-btn--lg" href="' . esc_url( Rinnovo::paypal_url( (int) $user->ID, $anno ) ) . '">'
+                 . 'Rinnova la quota di iscrizione ' . $anno . ' con PayPal</a></p>'
+                 . '<p>Preferisci il bonifico? Trovi IBAN e causale nella scheda «Quota associativa» qui sotto.</p>';
+        };
+
+        switch ( $rinnovo['codice'] ) {
+            case 'da_pagare':
+                $giorni = Rinnovo::giorni_al_termine( (int) $rinnovo['termine'] );
+                return '<div class="gf-card gf-card--warn">'
+                     . '<p><strong>Quota associativa ' . $anno . ' da versare.</strong> Puoi rinnovare fino al <strong>' . $termine . '</strong>'
+                     . ( $giorni > 0 ? ' (mancano ' . (int) $giorni . ' giorni)' : ' (ultimo giorno utile)' ) . '. Oltre tale data si perde la qualifica di socio e per rientrare serve una nuova domanda di iscrizione.</p>'
+                     . $bottone() . '</div>';
+
+            case 'anticipo':
+                return '<div class="gf-card gf-card--warn">'
+                     . '<p><strong>Rinnovi ' . $anno . ' aperti.</strong> Dal 1° dicembre puoi versare la quota ' . $anno . ', valida dal 1° gennaio ' . $anno . '.'
+                     . ' Il termine ultimo è il <strong>' . $termine . '</strong>. Oltre tale data si perde la qualifica di socio e per rientrare serve una nuova domanda di iscrizione.</p>'
+                     . $bottone() . '</div>';
+
+            case 'decaduto':
+                return '<div class="gf-card gf-card--error">'
+                     . '<p><strong>Qualifica di socio decaduta.</strong> La quota associativa non è stata rinnovata entro il termine del 31 marzo.'
+                     . ' Per tornare socio occorre presentare una nuova domanda di iscrizione.</p>'
+                     . '<p><a class="gf-btn gf-btn--primary" href="' . esc_url( gfoss_members_iscrizione_url() ) . '">Presenta una nuova domanda di iscrizione</a></p>'
+                     . '</div>';
+        }
+        return '';
+    }
+
+    /** Pulsante PayPal + dati per il bonifico per la quota di $anno (scheda «Quota associativa»). */
+    private static function blocco_pagamento( \WP_User $user, int $anno ): string {
+        $iban = defined( 'GFOSS_ASSOC_IBAN' ) ? GFOSS_ASSOC_IBAN : '';
+        return '<p><a class="gf-btn gf-btn--orange gf-btn--lg" href="' . esc_url( Rinnovo::paypal_url( (int) $user->ID, $anno ) ) . '">Rinnova la quota di iscrizione con PayPal</a></p>'
+             . '<details class="gf-muted">'
+             . '<summary>Preferisci il bonifico?</summary>'
+             . '<p>IBAN <code>' . esc_html( $iban ) . '</code><br>'
+             . 'Beneficiario: <em>Associazione Italiana per l\'Informazione Geografica Libera</em><br>'
+             . 'Causale: <code>Rinnovo iscrizione anno ' . $anno . ' — ' . esc_html( $user->display_name ) . '</code></p>'
+             . '</details>';
     }
 
     private static function login_panel(): string {

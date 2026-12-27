@@ -76,13 +76,13 @@ class Email {
                 'label'        => 'Promemoria rinnovo quota',
                 'subject'      => '[GFOSS.it] Promemoria rinnovo quota {anno}',
                 'body'         => "<h2 style=\"margin-top:0\">Promemoria quota associativa {anno}</h2>\n<p>Ciao <strong>{nome}</strong>,</p>\n<p>{scadenza}</p>\n<p>Quota: <strong>{importo} €</strong></p>\n<p>{bottone_pagamento}</p>\n<p style=\"color:#4A5C6A\">Oppure bonifico — IBAN <code>{iban}</code>, causale \"Rinnovo iscrizione anno {anno}\".</p>\n<p>Grazie per il tuo supporto al software libero geografico in Italia!</p>",
-                'placeholders' => [ 'nome', 'anno', 'importo', 'iban', 'scadenza', 'link_pagamento', 'bottone_pagamento' ],
+                'placeholders' => [ 'nome', 'anno', 'importo', 'iban', 'scadenza', 'termine', 'link_pagamento', 'bottone_pagamento' ],
             ],
             'quota_last_call' => [
                 'label'        => 'Ultima chiamata rinnovo quota',
                 'subject'      => '[GFOSS.it] Ultima chiamata — rinnovo quota {anno}',
-                'body'         => "<h2 style=\"margin-top:0\">Ultima chiamata: quota {anno}</h2>\n<p>Ciao {nome},</p>\n<p>Risulta che non hai ancora rinnovato la quota associativa per l'anno in corso. Senza il rinnovo, ai sensi dell'art. 9 dello Statuto la qualità di associato si perde per mancato pagamento entro i termini.</p>\n<p>Se vuoi mantenere l'iscrizione e tornare in regola:</p>\n<p>{bottone_pagamento}</p>\n<p style=\"color:#4A5C6A\">Per qualsiasi problema scrivici a info@gfoss.it.</p>",
-                'placeholders' => [ 'nome', 'anno', 'link_pagamento', 'bottone_pagamento' ],
+                'body'         => "<h2 style=\"margin-top:0\">Ultima chiamata: quota {anno}</h2>\n<p>Ciao {nome},</p>\n<p>Risulta che non hai ancora rinnovato la quota associativa {anno}. Il termine per il rinnovo scade il <strong>{termine}</strong>. Dopo tale data, ai sensi dell'art. 9 dello Statuto, la qualità di associato si perde per mancato pagamento e per rientrare servirà una nuova domanda di iscrizione.</p>\n<p>Se vuoi mantenere l'iscrizione e tornare in regola:</p>\n<p>{bottone_pagamento}</p>\n<p style=\"color:#4A5C6A\">Oppure bonifico — IBAN <code>{iban}</code>, causale \"Rinnovo iscrizione anno {anno}\".</p>\n<p style=\"color:#4A5C6A\">Per qualsiasi problema scrivici a info@gfoss.it.</p>",
+                'placeholders' => [ 'nome', 'anno', 'importo', 'iban', 'termine', 'link_pagamento', 'bottone_pagamento' ],
             ],
         ];
     }
@@ -250,36 +250,64 @@ class Email {
         self::send( $cand['email'], $r['subject'], $r['body'] );
     }
 
-    public static function quota_renewal_reminder( int $user_id, int $year, int $days_to_eoy ): void {
+    /** Promemoria periodico di rinnovo (gennaio–marzo), a chi non ha ancora pagato $year. */
+    public static function quota_renewal_reminder( int $user_id, int $year ): void {
         $u = get_userdata( $user_id );
         if ( ! $u ) { return; }
-        $url  = Rinnovo::paypal_url( $user_id, $year );
-        $when = $days_to_eoy > 0
-            ? "Mancano <strong>{$days_to_eoy} giorni</strong> alla scadenza del 31 dicembre."
-            : 'La quota dell\'anno è ora <strong>scaduta</strong>: regolarizza al più presto per non perdere il diritto di voto in assemblea (art. 11 Statuto).';
+        $url     = Rinnovo::paypal_url( $user_id, $year );
+        $termine = Rinnovo::termine_label( $year );
+        $giorni  = Rinnovo::giorni_al_termine( Rinnovo::termine_ts( $year ) );
+        $when    = 'La quota associativa ' . $year . ' non risulta ancora versata. Puoi rinnovarla fino al <strong>'
+                 . esc_html( $termine ) . '</strong> (mancano ' . (int) $giorni . ' giorni). Oltre tale data si perde la '
+                 . 'qualifica di socio e per rientrare occorre presentare una nuova domanda di iscrizione.';
         $r = self::render( 'quota_renewal_reminder', [
             'nome'              => esc_html( $u->first_name ?: $u->display_name ),
             'anno'              => esc_html( (string) $year ),
             'importo'           => esc_html( number_format_i18n( Quote::default_amount(), 2 ) ),
             'iban'              => esc_html( defined( 'GFOSS_ASSOC_IBAN' ) ? GFOSS_ASSOC_IBAN : '' ),
             'scadenza'          => $when,
+            'termine'           => esc_html( $termine ),
             'link_pagamento'    => esc_url( $url ),
-            'bottone_pagamento' => self::button( $url, 'Rinnova ora con PayPal' ),
+            'bottone_pagamento' => self::button( $url, 'Rinnova la quota con PayPal' ),
         ] );
-        self::send( $u->user_email, $r['subject'], $r['body'] );
+        self::send_promemoria( $u, $r, $termine );
     }
 
+    /** Ultimo promemoria prima del termine di rinnovo: poi la qualifica di socio decade. */
     public static function quota_last_call( int $user_id, int $year ): void {
         $u = get_userdata( $user_id );
         if ( ! $u ) { return; }
-        $url = Rinnovo::paypal_url( $user_id, $year );
+        $url     = Rinnovo::paypal_url( $user_id, $year );
+        $termine = Rinnovo::termine_label( $year );
         $r = self::render( 'quota_last_call', [
             'nome'              => esc_html( $u->first_name ?: $u->display_name ),
             'anno'              => esc_html( (string) $year ),
+            'importo'           => esc_html( number_format_i18n( Quote::default_amount(), 2 ) ),
+            'iban'              => esc_html( defined( 'GFOSS_ASSOC_IBAN' ) ? GFOSS_ASSOC_IBAN : '' ),
+            'termine'           => esc_html( $termine ),
             'link_pagamento'    => esc_url( $url ),
-            'bottone_pagamento' => self::button( $url, 'Rinnova ora con PayPal', '#1A6FA0' ),
+            'bottone_pagamento' => self::button( $url, 'Rinnova la quota con PayPal', '#1A6FA0' ),
         ] );
-        self::send( $u->user_email, $r['subject'], $r['body'] );
+        self::send_promemoria( $u, $r, $termine );
+    }
+
+    /**
+     * Invio comune ai promemoria di rinnovo: aggiunge in coda la nota sul bonifico
+     * e il link di disiscrizione (sempre presenti, anche se il template è stato
+     * personalizzato da admin) e gli header List-Unsubscribe per i client di posta.
+     *
+     * @param array{subject:string,body:string} $r template già renderizzato
+     */
+    private static function send_promemoria( \WP_User $u, array $r, string $termine ): void {
+        $unsub = Rinnovo::unsub_url( (int) $u->ID );
+        $coda  = '<p style="color:#7A8A95;font-size:12px;border-top:1px solid #E2E8EC;padding-top:12px;margin-top:20px">'
+               . 'Hai già versato la quota con bonifico? Ignora questo messaggio, la registreremo appena risulta l\'accredito.<br>'
+               . 'Non vuoi più ricevere questi promemoria? <a href="' . esc_url( $unsub ) . '" style="color:#7A8A95">Disiscriviti</a>. '
+               . 'Il termine del ' . esc_html( $termine ) . ' resta comunque valido.</p>';
+        self::send( $u->user_email, $r['subject'], $r['body'] . $coda, [
+            'List-Unsubscribe: <' . esc_url_raw( $unsub ) . '>',
+            'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
+        ] );
     }
 
     public static function admin_quota_summary( int $year, array $unpaid ): void {

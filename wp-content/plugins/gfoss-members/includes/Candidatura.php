@@ -214,17 +214,26 @@ class Candidatura {
         // 1. Crea utente (se non esiste già). user_login = email.
         $user_id     = (int) ( $cand['user_id'] ?: 0 );
         $preesistente = $user_id > 0;
+        $rientro      = false; // ex socio decaduto/archiviato che si iscrive di nuovo
         if ( ! $user_id ) {
             $existing = get_user_by( 'email', $cand['email'] );
             if ( $existing ) {
                 $user_id      = (int) $existing->ID;
                 $preesistente = true;
-                // add_role e non set_role: un account esistente (es. amministratore
-                // o membro del CD) non deve perdere i ruoli che già ha.
-                $existing->add_role( 'gfoss_socio' );
+                $rientro      = Rinnovo::puo_reiscriversi( $user_id );
+                $ruoli_prima  = implode( ', ', (array) $existing->roles );
+                if ( Archivio::is_archived( $user_id ) ) {
+                    // Ex socio archiviato: esce dall'archivio e torna socio semplice.
+                    Archivio::readmit( $user_id );
+                } else {
+                    // add_role e non set_role: un account esistente (es. amministratore
+                    // o membro del CD) non deve perdere i ruoli che già ha.
+                    $existing->add_role( 'gfoss_socio' );
+                }
                 Email::cd_alert( 'Candidatura collegata a un account già esistente', [
                     'Candidatura #' . $cid . ' (' . $cand['nome'] . ' ' . $cand['cognome'] . ')',
-                    'Account esistente ' . $existing->user_login . ' (ID ' . $user_id . ') con ruoli ' . implode( ', ', (array) $existing->roles ),
+                    'Account esistente ' . $existing->user_login . ' (ID ' . $user_id . ') con ruoli ' . $ruoli_prima,
+                    $rientro ? 'Rientro di un ex socio decaduto: nuova data di ammissione, numero socio invariato.' : 'Account già attivo, non decaduto.',
                     'I dati anagrafici già presenti nel profilo non sono stati sovrascritti.',
                 ] );
             } else {
@@ -269,7 +278,15 @@ class Candidatura {
         foreach ( $map as $src => $meta ) {
             $set( $meta, (string) ( $cand[ $src ] ?? '' ) );
         }
-        $set( 'gf_data_ammissione', current_time( 'Y-m-d', true ) );
+        if ( $rientro ) {
+            // Nuova iscrizione di un ex socio: la data di ammissione riparte da oggi
+            // (su di essa si calcola la prossima decadenza), la precedente resta in archivio.
+            $prec = (string) get_user_meta( $user_id, 'gf_data_ammissione', true );
+            if ( $prec !== '' ) { update_user_meta( $user_id, 'gf_data_ammissione_precedente', $prec ); }
+            update_user_meta( $user_id, 'gf_data_ammissione', current_time( 'Y-m-d', true ) );
+        } else {
+            $set( 'gf_data_ammissione', current_time( 'Y-m-d', true ) );
+        }
         if ( ! $preesistente || (string) get_user_meta( $user_id, 'gf_numero_socio', true ) === '' ) {
             update_user_meta( $user_id, 'gf_numero_socio', self::next_numero_socio() );
         }

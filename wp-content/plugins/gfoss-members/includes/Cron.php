@@ -4,20 +4,29 @@ namespace GFOSS_Members;
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 /**
- * Promemoria scadenza quota.
+ * Promemoria rinnovo quota.
  *
- * Trigger giornaliero alle 06:00. Soglie:
- *   - 30 giorni prima del 31/12 → primo sollecito
- *   -  7 giorni prima del 31/12 → secondo sollecito
- *   - giorno dopo (1 gennaio anno successivo) → notifica scadenza
- *   - 1 marzo → ultima chiamata
+ * Trigger giornaliero alle 06:00. Dal 2 gennaio al termine di rinnovo (31 marzo,
+ * vedi Rinnovo) chi non ha ancora versato la quota dell'anno riceve un promemoria
+ * ogni due settimane: 2, 16 e 30 gennaio, 13 e 27 febbraio, 13 e 27 marzo.
+ * L'ultimo è l'"ultima chiamata" prima della decadenza.
  *
- * Idempotente: ogni promemoria registra un user_meta per evitare invii doppi.
+ * Non ricevono nulla: chi ha pagato, chi si è disiscritto dai promemoria, chi è
+ * già decaduto e chi è stato ammesso nell'anno in corso.
+ *
+ * Idempotente: per ogni socio un user_meta ricorda l'ultimo promemoria inviato.
  * Riepilogo amministrativo settimanale al CD ogni lunedì.
  */
 class Cron {
 
     public const HOOK_DAILY = 'gfoss_members_daily_check';
+
+    /** Primo promemoria dell'anno (mm-gg) e intervallo in giorni tra un invio e l'altro. */
+    public const PROMEMORIA_INIZIO_MD = '01-02';
+    public const PROMEMORIA_OGNI_GG   = 14;
+
+    /** Prefisso user meta (+ anno): numero dell'ultimo promemoria di rinnovo inviato. */
+    public const META_PROMEMORIA = 'gfoss_reminder_rinnovo_';
     public const EVENT_REMINDER_DAYS = 5; // giorni prima dell'evento per il promemoria al direttivo
 
     public static function init(): void {
@@ -42,27 +51,8 @@ class Cron {
         $eoy   = new \DateTimeImmutable( $year . '-12-31', $tz );
         $days  = (int) $today->diff( $eoy )->format( '%r%a' );
 
-        // Finestre di date invece di giorni esatti: se WP-cron non gira proprio quel
-        // giorno (sito con poco traffico) il sollecito parte al primo giro utile.
-        // Il meta per utente (gfoss_reminder_*) evita i doppi invii.
-        $md = $today->format( 'm-d' );
-
-        // Promemoria pre-scadenza (anno corrente): da 30 a 8 giorni, poi da 7 a 0.
-        if ( $days <= 30 && $days > 7 ) {
-            self::remind_unpaid( $year, "preEoy_{$year}_30", "renewal_reminder", $days );
-        } elseif ( $days <= 7 && $days >= 0 ) {
-            self::remind_unpaid( $year, "preEoy_{$year}_7", "renewal_reminder", $days );
-        }
-
-        // Dopo Capodanno: primo sollecito sul nuovo anno (dall'8 gennaio al 14 marzo).
-        if ( $md >= '01-08' && $md < '03-15' ) {
-            self::remind_unpaid( $year, "newYear_{$year}", "renewal_reminder", -7 );
-        }
-
-        // Marzo: chi ancora non ha pagato la quota dell'anno corrente perde diritto di voto
-        if ( $md >= '03-15' && $md <= '03-31' ) {
-            self::remind_unpaid( $year, "march_{$year}", "renewal_last_call", 0 );
-        }
+        // Promemoria di rinnovo ogni due settimane, dal 2 gennaio al termine.
+        self::promemoria_rinnovo( $today );
 
         // Accessi GIS dei soci non più in regola.
         Gis::sweep();
@@ -122,19 +112,45 @@ class Cron {
         }
     }
 
-    private static function remind_unpaid( int $year, string $reminder_key, string $template, int $days_to_eoy ): void {
-        $unpaid = Quote::unpaid_for_year( $year );
-        foreach ( $unpaid as $u ) {
-            $user_id = (int) $u['ID'];
-            $meta_key = 'gfoss_reminder_' . $reminder_key;
-            if ( get_user_meta( $user_id, $meta_key, true ) ) { continue; }
+    /**
+     * Promemoria di rinnovo della quota dell'anno in corso.
+     *
+     * Il periodo 2 gennaio → termine è diviso in finestre di PROMEMORIA_OGNI_GG
+     * giorni, numerate da 0. Si lavora per finestre e non per giorni esatti: se
+     * WP-cron salta un giorno (sito con poco traffico) l'invio parte al primo giro
+     * utile della stessa finestra. Per ogni socio si ricorda il numero dell'ultima
+     * finestra servita, quindi al massimo un'email per finestra.
+     */
+    private static function promemoria_rinnovo( \DateTimeImmutable $today ): void {
+        $tz    = wp_timezone();
+        $year  = (int) $today->format( 'Y' );
+        $start = new \DateTimeImmutable( $year . '-' . self::PROMEMORIA_INIZIO_MD, $tz );
+        $end   = ( new \DateTimeImmutable( '@' . Rinnovo::termine_ts( $year ) ) )->setTimezone( $tz );
+        if ( $today < $start || $today > $end ) { return; }
 
-            if ( $template === 'renewal_last_call' ) {
+        $slot = intdiv( (int) $start->diff( $today )->days, self::PROMEMORIA_OGNI_GG );
+        // Ultima chiamata: prima del termine non ci sarà un'altra finestra.
+        $ultimo = $start->modify( '+' . ( ( $slot + 1 ) * self::PROMEMORIA_OGNI_GG ) . ' days' ) > $end;
+
+        $meta_key = self::META_PROMEMORIA . $year;
+        foreach ( Quote::unpaid_for_year( $year ) as $u ) {
+            $user_id = (int) $u['ID'];
+
+            // Solo chi può ancora rinnovare e vuole essere avvisato.
+            if ( ! Rinnovo::promemoria_attivi( $user_id ) ) { continue; }
+            if ( Archivio::is_lapsed( $user_id ) ) { continue; }
+            // Ammesso quest'anno: il suo termine è il 31 marzo dell'anno prossimo.
+            if ( (int) substr( (string) get_user_meta( $user_id, 'gf_data_ammissione', true ), 0, 4 ) === $year ) { continue; }
+
+            $sent = get_user_meta( $user_id, $meta_key, true );
+            if ( $sent !== '' && (int) $sent >= $slot ) { continue; }
+
+            if ( $ultimo ) {
                 Email::quota_last_call( $user_id, $year );
             } else {
-                Email::quota_renewal_reminder( $user_id, $year, $days_to_eoy );
+                Email::quota_renewal_reminder( $user_id, $year );
             }
-            update_user_meta( $user_id, $meta_key, current_time( 'mysql', true ) );
+            update_user_meta( $user_id, $meta_key, (string) $slot );
         }
     }
 }

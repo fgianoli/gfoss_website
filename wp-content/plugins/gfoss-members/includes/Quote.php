@@ -137,6 +137,7 @@ class Quote {
         delete_user_meta( $user_id, 'gfoss_reminder_preEoy_' . $anno . '_7' );
         delete_user_meta( $user_id, 'gfoss_reminder_newYear_' . $anno );
         delete_user_meta( $user_id, 'gfoss_reminder_march_' . $anno );
+        delete_user_meta( $user_id, Cron::META_PROMEMORIA . $anno );
 
         do_action( 'gfoss_members_quota_paid', $id, $user_id, $anno, $metodo, $transaction_ref );
         return $id;
