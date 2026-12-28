@@ -64,6 +64,16 @@ class Rinnovo {
     }
 
     /**
+     * Anno di validità della prima quota di chi viene ammesso oggi: l'anno in
+     * corso, oppure quello successivo se l'ammissione avviene dal 1° dicembre
+     * (stessa data da cui i soci possono già rinnovare).
+     */
+    public static function prima_quota_anno(): int {
+        $cy = (int) wp_date( 'Y' );
+        return wp_date( 'm-d' ) >= self::APERTURA_MD ? $cy + 1 : $cy;
+    }
+
+    /**
      * Situazione del rinnovo per un socio, usata dall'area personale.
      *
      * @return array{codice:string,anno:int,termine:int}
@@ -84,6 +94,12 @@ class Rinnovo {
 
         $quota = Quote::get( $uid, $cy );
         if ( ! $quota || $quota['stato'] !== 'paid' ) {
+            // Ammesso dal 1° dicembre: la prima quota vale già per l'anno successivo
+            // (vedi prima_quota_anno), quindi per l'anno in corso non deve nulla.
+            $next = Quote::get( $uid, $cy + 1 );
+            if ( $next && $next['stato'] === 'paid' ) {
+                return [ 'codice' => 'rinnovato', 'anno' => $cy + 1, 'termine' => self::termine_ts( $cy + 1 ) ];
+            }
             // Di norma il termine è il 31 marzo dell'anno in corso. Se è già passato e
             // il socio non risulta decaduto, è stato ammesso in corso d'anno senza
             // quota: per lui vale il termine dell'anno successivo (come is_lapsed).

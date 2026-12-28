@@ -291,8 +291,9 @@ class Candidatura {
             update_user_meta( $user_id, 'gf_numero_socio', self::next_numero_socio() );
         }
 
-        // 3. Registra quota dell'anno corrente.
-        $year = (int) gmdate( 'Y' );
+        // 3. Registra la prima quota: anno in corso, oppure anno successivo se
+        //    l'ammissione avviene dal 1° dicembre.
+        $year = Rinnovo::prima_quota_anno();
         Quote::mark_paid(
             $user_id, $year,
             $cand['payment_method'] ?: 'paypal',

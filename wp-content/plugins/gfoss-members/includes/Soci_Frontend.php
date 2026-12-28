@@ -311,7 +311,15 @@ class Soci_Frontend {
         // Quota
         echo '<section class="gf-card"><h2 style="margin-top:0">Quota ' . $year . ' ' . self::chip( $st ) . '</h2>';
         if ( $can_q ) {
-            echo '<form method="post" action="' . $action . '" style="display:flex;gap:.5rem;align-items:end;flex-wrap:wrap;margin-bottom:.8rem">' . $nonce . '<input type="hidden" name="action" value="gfoss_soci_quota"><input type="hidden" name="uid" value="' . $uid . '"><input type="hidden" name="detail" value="1"><input type="hidden" name="anno" value="' . $year . '"><input type="hidden" name="op" value="paid">';
+            echo '<form method="post" action="' . $action . '" style="display:flex;gap:.5rem;align-items:end;flex-wrap:wrap;margin-bottom:.8rem">' . $nonce . '<input type="hidden" name="action" value="gfoss_soci_quota"><input type="hidden" name="uid" value="' . $uid . '"><input type="hidden" name="detail" value="1"><input type="hidden" name="op" value="paid">';
+            // Anno di competenza: dal 1° dicembre chi è già in regola sta rinnovando
+            // per l'anno successivo, quindi quello è il valore proposto. Resta
+            // comunque una scelta esplicita di chi registra il pagamento.
+            $rinnovo  = Rinnovo::stato( $uid );
+            $anno_def = $rinnovo['codice'] === 'anticipo' ? (int) $rinnovo['anno'] : $year;
+            echo '<label class="gf-field" style="max-width:110px"><span class="gf-field__lbl">Anno quota</span><select name="anno">';
+            foreach ( [ $year, $year + 1 ] as $a ) { echo '<option value="' . $a . '"' . selected( $anno_def, $a, false ) . '>' . $a . '</option>'; }
+            echo '</select></label>';
             echo '<label class="gf-field" style="max-width:110px"><span class="gf-field__lbl">Importo €</span><input type="text" name="importo" value="' . esc_attr( number_format( Quote::default_amount(), 2, '.', '' ) ) . '"></label>';
             echo '<label class="gf-field" style="max-width:170px"><span class="gf-field__lbl">Canale</span><select name="metodo">';
             foreach ( Quote::metodi() as $mk => $mv ) { echo '<option value="' . esc_attr( $mk ) . '">' . esc_html( $mv ) . '</option>'; }
