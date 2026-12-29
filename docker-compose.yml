@@ -42,7 +42,6 @@ services:
         define('WP_SITEURL', '${WP_SITEURL}');
         define('FORCE_SSL_ADMIN', ${FORCE_SSL_ADMIN:-true});
         define('DISALLOW_FILE_EDIT', true);
-        define('AUTOMATIC_UPDATER_DISABLED', true);
         define('WP_AUTO_UPDATE_CORE', 'minor');
         define('WP_MEMORY_LIMIT', '256M');
         define('GFOSS_PAYPAL_BUTTON_ID', '${PAYPAL_HOSTED_BUTTON_ID}');
@@ -122,6 +121,7 @@ services:
 volumes:
   db_data:
   wp_core:
+    name: gfoss_wp_core_clean
 
 networks:
   gfoss-internal:
